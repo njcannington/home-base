@@ -1,0 +1,290 @@
+"""Everything saved: users, login sessions, threads (conversations), their
+messages, tool calls waiting on approval, and the grocery list.
+
+SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
+file goes through Store, so moving to Postgres later means rewriting this
+file, not the app.
+"""
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+
+DEFAULT_DB = Path(__file__).resolve().parent.parent / "data" / "home-base.db"
+SESSION_DAYS = 30
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS threads (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,          -- user | assistant
+    content TEXT NOT NULL,       -- JSON, exactly what goes to the model
+    created_at REAL NOT NULL
+);
+-- One row per tool the model asked for. status: done | pending | approved | declined
+CREATE TABLE IF NOT EXISTS tool_calls (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    tool_use_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    input TEXT NOT NULL,         -- JSON; an approved call runs exactly this
+    access TEXT NOT NULL,
+    status TEXT NOT NULL,
+    result TEXT,
+    is_error INTEGER NOT NULL DEFAULT 0,
+    decided_by INTEGER REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS grocery_items (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    quantity TEXT NOT NULL,
+    section TEXT NOT NULL,
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    position INTEGER NOT NULL
+);
+"""
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt${salt.hex()}${digest.hex()}"
+
+
+def check_password(password, stored):
+    _, salt_hex, _ = stored.split("$")
+    return hmac.compare_digest(hash_password(password, bytes.fromhex(salt_hex)), stored)
+
+
+def _token_hash(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+class Store:
+    def __init__(self, path=None):
+        self.path = Path(path or os.environ.get("HOME_BASE_DB") or DEFAULT_DB)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._db() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.executescript(SCHEMA)
+
+    def _db(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        return _Closing(db)
+
+    # --- users and login sessions ------------------------------------------
+
+    def set_user(self, name, password):
+        """Add a user, or reset the password of one that exists."""
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO users (name, password_hash, created_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET password_hash = excluded.password_hash",
+                (name, hash_password(password), time.time()),
+            )
+
+    def list_users(self):
+        with self._db() as db:
+            return [dict(r) for r in db.execute("SELECT id, name FROM users ORDER BY name")]
+
+    def check_login(self, name, password):
+        """The user, if the name and password match; otherwise None."""
+        with self._db() as db:
+            row = db.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
+        if row and check_password(password, row["password_hash"]):
+            return {"id": row["id"], "name": row["name"]}
+        if not row:
+            hash_password(password)  # same work either way, so timing doesn't reveal names
+        return None
+
+    def start_session(self, user_id):
+        token = secrets.token_urlsafe(32)
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+                (_token_hash(token), user_id, time.time() + SESSION_DAYS * 86400),
+            )
+        return token
+
+    def user_for_session(self, token):
+        if not token:
+            return None
+        with self._db() as db:
+            row = db.execute(
+                "SELECT users.id, users.name FROM sessions JOIN users ON users.id = sessions.user_id "
+                "WHERE token_hash = ? AND expires_at > ?",
+                (_token_hash(token), time.time()),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def end_session(self, token):
+        with self._db() as db:
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
+
+    # --- threads and messages ---------------------------------------------------
+
+    def new_thread(self, user_id, title):
+        now = time.time()
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT INTO threads (user_id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (user_id, title[:60], now, now),
+            )
+            return cur.lastrowid
+
+    def get_thread(self, thread_id, user_id):
+        """The thread, only if it belongs to this user."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT * FROM threads WHERE id = ? AND user_id = ?", (thread_id, user_id)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_threads(self, user_id):
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT id, title, updated_at FROM threads WHERE user_id = ? ORDER BY updated_at DESC",
+                (user_id,),
+            )
+            return [dict(r) for r in rows]
+
+    def add_message(self, thread_id, role, content):
+        now = time.time()
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT INTO messages (thread_id, role, content, created_at) VALUES (?, ?, ?, ?)",
+                (thread_id, role, json.dumps(content), now),
+            )
+            db.execute("UPDATE threads SET updated_at = ? WHERE id = ?", (now, thread_id))
+            return cur.lastrowid
+
+    def messages(self, thread_id):
+        """The conversation as the model sees it."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id", (thread_id,)
+            )
+            return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
+
+    # --- tool calls -------------------------------------------------------------
+
+    def add_tool_call(self, thread_id, message_id, tool_use_id, name, args, access, status,
+                      result=None, is_error=False):
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT INTO tool_calls (thread_id, message_id, tool_use_id, name, input, access, "
+                "status, result, is_error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (thread_id, message_id, tool_use_id, name, json.dumps(args), access, status,
+                 result, int(is_error), time.time()),
+            )
+            return cur.lastrowid
+
+    def finish_tool_call(self, call_id, status, result, is_error=False, decided_by=None):
+        with self._db() as db:
+            db.execute(
+                "UPDATE tool_calls SET status = ?, result = ?, is_error = ?, decided_by = ? "
+                "WHERE id = ?",
+                (status, result, int(is_error), decided_by, call_id),
+            )
+
+    def get_tool_call(self, call_id):
+        with self._db() as db:
+            row = db.execute("SELECT * FROM tool_calls WHERE id = ?", (call_id,)).fetchone()
+        return _call(row) if row else None
+
+    def tool_calls(self, thread_id, status=None):
+        sql, args = "SELECT * FROM tool_calls WHERE thread_id = ?", [thread_id]
+        if status:
+            sql += " AND status = ?"
+            args.append(status)
+        with self._db() as db:
+            return [_call(r) for r in db.execute(sql + " ORDER BY id", args)]
+
+    def tool_calls_for_message(self, message_id):
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT * FROM tool_calls WHERE message_id = ? ORDER BY id", (message_id,)
+            )
+            return [_call(r) for r in rows]
+
+    # --- grocery list (shared by the family) -----------------------------------
+
+    def save_grocery(self, name, quantity, section, user_id):
+        """Add or update an item. Returns True if it was already there."""
+        with self._db() as db:
+            existed = db.execute("SELECT 1 FROM grocery_items WHERE name = ?", (name,)).fetchone()
+            if existed:
+                db.execute(
+                    "UPDATE grocery_items SET quantity = ?, section = ? WHERE name = ?",
+                    (quantity, section, name),
+                )
+            else:
+                db.execute(
+                    "INSERT INTO grocery_items (name, quantity, section, added_by, position) "
+                    "VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM grocery_items))",
+                    (name, quantity, section, user_id),
+                )
+            return bool(existed)
+
+    def remove_grocery(self, name):
+        with self._db() as db:
+            return db.execute("DELETE FROM grocery_items WHERE name = ?", (name,)).rowcount > 0
+
+    def list_groceries(self):
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT name, quantity, section FROM grocery_items ORDER BY position"
+            )
+            return [dict(r) for r in rows]
+
+    def clear_groceries(self):
+        with self._db() as db:
+            db.execute("DELETE FROM grocery_items")
+
+
+def _call(row):
+    call = dict(row)
+    call["input"] = json.loads(call["input"])
+    call["is_error"] = bool(call["is_error"])
+    return call
+
+
+class _Closing:
+    """`with store._db() as db:` commits on success and always closes."""
+
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        return self.db
+
+    def __exit__(self, exc_type, *_):
+        if exc_type is None:
+            self.db.commit()
+        self.db.close()

@@ -1,0 +1,201 @@
+"""The web app: the chat page, login, saved threads, and the chat endpoint.
+
+    python3 -m app.server                 # http://127.0.0.1:8000
+    python3 -m app.server --host 0.0.0.0  # reachable from other devices
+
+POST /api/chat and POST /api/approvals/{id} stream the reply back as
+server-sent events (one JSON object per `data:` line); see agent.py for
+the event shapes.
+"""
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+
+from starlette.applications import Starlette
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from .agent import Agent, NotAllowed
+from .guards import Rejected
+from .store import SESSION_DAYS, Store
+
+WEB = Path(__file__).resolve().parent.parent / "web"
+COOKIE = "hb_session"
+# Set HOME_BASE_SECURE_COOKIE=1 once the app is served over https.
+SECURE_COOKIE = os.environ.get("HOME_BASE_SECURE_COOKIE") == "1"
+
+
+def create_app(store=None, model=None):
+    store = store or Store()
+    if model is None:
+        from .model import ClaudeModel
+
+        model = ClaudeModel()
+    agent = Agent(store, model)
+
+    def current_user(request):
+        return store.user_for_session(request.cookies.get(COOKIE))
+
+    async def read_json(request):
+        # JSON only: a plain cross-site form can't send this content type,
+        # which (with the SameSite cookie) keeps other sites from posting here.
+        if request.headers.get("content-type", "").split(";")[0] != "application/json":
+            return None
+        try:
+            body = await request.json()
+        except ValueError:
+            return None
+        return body if isinstance(body, dict) else None
+
+    def signed_in(handler):
+        async def wrapped(request):
+            user = await run_in_threadpool(current_user, request)
+            if not user:
+                return JSONResponse({"error": "Sign in first."}, status_code=401)
+            return await handler(request, user)
+        return wrapped
+
+    async def index(request):
+        return FileResponse(WEB / "index.html")
+
+    async def login(request):
+        body = await read_json(request)
+        if body is None:
+            return JSONResponse({"error": "Bad request."}, status_code=400)
+        user = await run_in_threadpool(
+            store.check_login, str(body.get("name", "")), str(body.get("password", "")))
+        if not user:
+            await asyncio.sleep(1)  # slow down guessing
+            return JSONResponse({"error": "That name and password don't match."}, status_code=401)
+        token = await run_in_threadpool(store.start_session, user["id"])
+        response = JSONResponse(user)
+        response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
+                            samesite="strict", secure=SECURE_COOKIE)
+        return response
+
+    async def logout(request):
+        token = request.cookies.get(COOKIE)
+        if token:
+            await run_in_threadpool(store.end_session, token)
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(COOKIE)
+        return response
+
+    @signed_in
+    async def me(request, user):
+        return JSONResponse(user)
+
+    @signed_in
+    async def threads(request, user):
+        return JSONResponse(await run_in_threadpool(store.list_threads, user["id"]))
+
+    @signed_in
+    async def thread(request, user):
+        thread_id = request.path_params["thread_id"]
+        found = await run_in_threadpool(store.get_thread, thread_id, user["id"])
+        if not found:
+            return JSONResponse({"error": "No such conversation."}, status_code=404)
+        items = await run_in_threadpool(thread_view, store, thread_id)
+        return JSONResponse({"id": thread_id, "title": found["title"], "items": items})
+
+    @signed_in
+    async def chat(request, user):
+        body = await read_json(request)
+        if body is None:
+            return JSONResponse({"error": "Bad request."}, status_code=400)
+        thread_id = body.get("thread_id")
+        if thread_id is not None and not isinstance(thread_id, int):
+            return JSONResponse({"error": "Bad request."}, status_code=400)
+        return await stream(agent.send(user, thread_id, str(body.get("text", ""))))
+
+    @signed_in
+    async def approval(request, user):
+        body = await read_json(request)
+        if body is None or not isinstance(body.get("approve"), bool):
+            return JSONResponse({"error": "Send approve: true or false."}, status_code=400)
+        call_id = request.path_params["call_id"]
+        return await stream(agent.decide(user, call_id, body["approve"]))
+
+    return Starlette(routes=[
+        Route("/", index),
+        Route("/api/login", login, methods=["POST"]),
+        Route("/api/logout", logout, methods=["POST"]),
+        Route("/api/me", me),
+        Route("/api/threads", threads),
+        Route("/api/threads/{thread_id:int}", thread),
+        Route("/api/chat", chat, methods=["POST"]),
+        Route("/api/approvals/{call_id:int}", approval, methods=["POST"]),
+        Mount("/static", StaticFiles(directory=WEB), name="static"),
+    ])
+
+
+async def stream(events):
+    """Turn agent events into a server-sent event response.
+
+    The first event is pulled before answering, so a rejected message or a
+    thread that isn't yours comes back as a plain error instead of a stream.
+    """
+    try:
+        first = await run_in_threadpool(next, events, None)
+    except Rejected as err:
+        return JSONResponse({"error": str(err)}, status_code=400)
+    except NotAllowed as err:
+        return JSONResponse({"error": str(err)}, status_code=404)
+    except Exception as err:
+        return JSONResponse({"error": f"Couldn't reach the model: {err}"}, status_code=502)
+
+    def lines():
+        if first is not None:
+            yield _sse(first)
+        try:
+            for event in events:
+                yield _sse(event)
+        except Exception as err:  # e.g. the model API is down mid-turn
+            yield _sse({"type": "error", "message": f"Couldn't reach the model: {err}"})
+
+    return StreamingResponse(iterate_in_threadpool(lines()), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache"})
+
+
+def _sse(event):
+    return f"data: {json.dumps(event)}\n\n"
+
+
+def thread_view(store, thread_id):
+    """A saved thread as the page shows it: text bubbles and tool calls, not
+    the raw tool results."""
+    calls = {c["tool_use_id"]: c for c in store.tool_calls(thread_id)}
+    items = []
+    for message in store.messages(thread_id):
+        content = message["content"]
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        for block in content:
+            if block.get("type") == "text" and block["text"].strip():
+                items.append({"role": message["role"], "text": block["text"]})
+            elif block.get("type") == "tool_use" and block["id"] in calls:
+                call = calls[block["id"]]
+                items.append({"role": "tool", "call_id": call["id"], "name": call["name"],
+                              "input": call["input"], "status": call["status"]})
+    return items
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run the Home Base web app.")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+
+    import uvicorn
+
+    uvicorn.run(create_app(), host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()

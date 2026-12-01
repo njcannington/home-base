@@ -2,4 +2,4 @@ __pycache__/
 *.pyc
 .worktrees/
 .superpowers/
-agent/data/
+data/

@@ -1,0 +1,45 @@
+"""Guards: what each tool may do on its own, call limits, and an input screen.
+
+Every tool gets one tag:
+
+    READ            only looks at things            runs right away
+    SAFE            changes something small, at home runs right away
+    NEEDS_APPROVAL  acts outward or can't be undone  waits for a yes
+
+A tool missing from ACCESS is treated as NEEDS_APPROVAL, so a new tool can't
+quietly act on its own. Tag it here when you add it.
+"""
+
+READ = "read"
+SAFE = "safe"
+NEEDS_APPROVAL = "needs_approval"
+
+ACCESS = {
+    "list_groceries": READ,
+    "add_grocery_item": SAFE,
+    "remove_grocery_item": SAFE,
+    # Wipes the whole list and can't be undone, so it asks first.
+    "clear_groceries": NEEDS_APPROVAL,
+}
+
+MAX_STEPS = 10           # model calls per turn, so a confused model can't loop forever
+MAX_TOOL_CALLS = 25      # tool calls per turn
+MAX_MESSAGE_CHARS = 4000
+
+
+class Rejected(ValueError):
+    """A message the agent won't take. The text is safe to show the user."""
+
+
+def access_for(tool_name):
+    return ACCESS.get(tool_name, NEEDS_APPROVAL)
+
+
+def screen_message(text):
+    """Return the cleaned message, or raise Rejected."""
+    text = (text or "").strip()
+    if not text:
+        raise Rejected("Type a message first.")
+    if len(text) > MAX_MESSAGE_CHARS:
+        raise Rejected(f"That's too long. Keep it under {MAX_MESSAGE_CHARS} characters.")
+    return text

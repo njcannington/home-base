@@ -1,0 +1,222 @@
+// The Home Base chat page. Plain JavaScript, no build step.
+
+const $ = (id) => document.getElementById(id);
+let threadId = null;   // the open conversation, or null for a new one
+let busy = false;
+
+// --- talking to the server ------------------------------------------------
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  const res = await fetch(path, options);
+  if (res.status === 401 && path !== "/api/login") { showLogin(); throw new Error("Sign in first."); }
+  return res;
+}
+
+// POST and read the server-sent events, calling onEvent for each one.
+async function streamPost(path, body, onEvent) {
+  const res = await api(path, body);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Something went wrong.");
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const chunk = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      if (chunk.startsWith("data: ")) onEvent(JSON.parse(chunk.slice(6)));
+    }
+  }
+}
+
+// --- drawing --------------------------------------------------------------
+
+function add(className, text) {
+  const el = document.createElement("div");
+  el.className = className;
+  el.textContent = text;
+  $("messages").append(el);
+  el.scrollIntoView({ block: "end" });
+  return el;
+}
+
+const STATUS = {
+  done: "✓", error: "⚠ failed", approved: "✓ approved", declined: "✗ declined", pending: "waiting for a yes",
+};
+
+function toolLine(name, status) {
+  return add("tool", `${name.replaceAll("_", " ")} · ${STATUS[status] || status}`);
+}
+
+function approvalCard(callId, name, input) {
+  const card = document.createElement("div");
+  card.className = "approval";
+  const title = document.createElement("strong");
+  title.textContent = `Approve ${name.replaceAll("_", " ")}?`;
+  const details = document.createElement("pre");
+  details.textContent = Object.keys(input || {}).length ? JSON.stringify(input, null, 2) : "(no details)";
+  const actions = document.createElement("div");
+  actions.className = "actions";
+  const yes = document.createElement("button");
+  yes.textContent = "Approve";
+  const no = document.createElement("button");
+  no.textContent = "Decline";
+  no.className = "plain";
+  yes.onclick = () => decide(card, callId, true);
+  no.onclick = () => decide(card, callId, false);
+  actions.append(yes, no);
+  card.append(title, details, actions);
+  $("messages").append(card);
+  card.scrollIntoView({ block: "end" });
+}
+
+// Handles one streamed event; `state` holds the reply bubble being filled in.
+function handle(event, state) {
+  if (event.type === "thread") {
+    threadId = event.id;
+    loadThreads();
+  } else if (event.type === "text") {
+    state.bubble ||= add("bubble assistant", "");
+    state.bubble.textContent += event.text;
+  } else if (event.type === "tool") {
+    state.bubble = null;
+    toolLine(event.name, event.status);
+  } else if (event.type === "approval") {
+    state.bubble = null;
+    approvalCard(event.call_id, event.name, event.input);
+  } else if (event.type === "done") {
+    // The full reply is the final word (streamed pieces can repeat on a retry).
+    if (event.text) (state.bubble ||= add("bubble assistant", "")).textContent = event.text;
+    state.bubble = null;
+  } else if (event.type === "error") {
+    add("notice", event.message);
+  }
+}
+
+async function run(path, body) {
+  busy = true;
+  $("send").disabled = true;
+  const state = { bubble: null };
+  try {
+    await streamPost(path, body, (event) => handle(event, state));
+  } catch (err) {
+    add("notice", err.message);
+  } finally {
+    busy = false;
+    $("send").disabled = false;
+    loadThreads();
+  }
+}
+
+async function decide(card, callId, approve) {
+  if (busy) return;
+  card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  card.querySelector(".actions").textContent = approve ? "Approved" : "Declined";
+  await run(`/api/approvals/${callId}`, { approve });
+}
+
+// --- conversations --------------------------------------------------------
+
+async function loadThreads() {
+  const res = await api("/api/threads");
+  const list = await res.json();
+  const ul = $("threads");
+  ul.replaceChildren(...list.map((t) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = "#";
+    a.textContent = t.title;
+    if (t.id === threadId) { a.className = "active"; $("title").textContent = t.title; }
+    a.onclick = (e) => { e.preventDefault(); openThread(t.id); };
+    li.append(a);
+    return li;
+  }));
+}
+
+async function openThread(id) {
+  $("app").classList.remove("menu-open");
+  const res = await api(`/api/threads/${id}`);
+  if (!res.ok) return;
+  const thread = await res.json();
+  threadId = thread.id;
+  $("title").textContent = thread.title;
+  $("messages").replaceChildren();
+  for (const item of thread.items) {
+    if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input);
+    else if (item.role === "tool") toolLine(item.name, item.status);
+    else add(`bubble ${item.role}`, item.text);
+  }
+  loadThreads();
+}
+
+function newChat() {
+  threadId = null;
+  $("title").textContent = "New chat";
+  $("messages").replaceChildren();
+  $("app").classList.remove("menu-open");
+  loadThreads();
+  $("text").focus();
+}
+
+// --- sign in and wiring ---------------------------------------------------
+
+function showLogin() {
+  $("app").hidden = true;
+  $("login").hidden = false;
+}
+
+async function showApp(user) {
+  $("login").hidden = true;
+  $("app").hidden = false;
+  $("who").textContent = user.name;
+  newChat();
+}
+
+$("login-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = new FormData(e.target);
+  const res = await api("/api/login", { name: form.get("name"), password: form.get("password") });
+  const body = await res.json();
+  if (!res.ok) { $("login-error").textContent = body.error; return; }
+  $("login-error").textContent = "";
+  e.target.reset();
+  showApp(body);
+};
+
+$("logout").onclick = async (e) => {
+  e.preventDefault();
+  await api("/api/logout", {});
+  showLogin();
+};
+
+$("composer").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("text").value.trim();
+  if (!text || busy) return;
+  $("text").value = "";
+  add("bubble user", text);
+  await run("/api/chat", { thread_id: threadId, text });
+};
+
+$("text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
+});
+$("new-chat").onclick = newChat;
+$("menu").onclick = () => $("app").classList.toggle("menu-open");
+
+(async () => {
+  const res = await fetch("/api/me");
+  if (res.ok) showApp(await res.json());
+  else showLogin();
+})();

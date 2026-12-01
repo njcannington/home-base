@@ -1,0 +1,173 @@
+"""The agent loop, hand-written.
+
+A turn: send the thread to the model, run the tools it asks for, send the
+results back, and stop when it answers in plain text.
+
+A tool tagged NEEDS_APPROVAL doesn't run. Its call is saved with its exact
+inputs and the turn stops there. When someone approves (a separate request,
+maybe much later), `decide` runs exactly that saved call, adds the results
+and picks the turn back up. Nothing is held in memory between requests;
+the thread in the store is the whole state.
+
+`send` and `decide` are generators of small event dicts the web page shows:
+
+    {"type": "text", "text": "..."}                 reply text as it streams
+    {"type": "tool", "call_id", "name", "status"}   a tool ran (done)
+    {"type": "approval", "call_id", "name", "input"} a tool is waiting for a yes
+    {"type": "waiting"}                             turn paused for approvals
+    {"type": "done", "text": "..."}                 the full reply
+"""
+
+from pathlib import Path
+
+from . import guards, tools
+from .guards import NEEDS_APPROVAL
+
+HERE = Path(__file__).parent
+
+
+def build_system_prompt(base_dir=HERE):
+    parts = [(base_dir / "prompts" / "prompt.md").read_text()]
+    for skill in sorted((base_dir / "skills").glob("*.md")):
+        parts.append(skill.read_text())
+    return "\n\n---\n\n".join(parts)
+
+
+class NotAllowed(Exception):
+    """Asked for a thread or approval that isn't this user's, or isn't waiting."""
+
+
+class Agent:
+    def __init__(self, store, model, base_dir=HERE):
+        self.store = store
+        self.model = model
+        self.system = build_system_prompt(base_dir)
+
+    # --- entry points ----------------------------------------------------------
+
+    def send(self, user, thread_id, text):
+        """A new message from `user`. Pass thread_id=None to start a thread."""
+        text = guards.screen_message(text)
+        if thread_id is None:
+            thread_id = self.store.new_thread(user["id"], text)
+            yield {"type": "thread", "id": thread_id}
+        elif not self.store.get_thread(thread_id, user["id"]):
+            raise NotAllowed("No such conversation.")
+
+        # If calls are still waiting, the user moved on: decline them so the
+        # history stays valid (every tool call needs a result).
+        content = []
+        for message_id in self._messages_waiting(thread_id):
+            for call in self.store.tool_calls_for_message(message_id):
+                if call["status"] == "pending":
+                    self.store.finish_tool_call(
+                        call["id"], "declined", "Not done: they moved on without approving it.",
+                        decided_by=user["id"])
+            content += self._results(message_id)
+        content.append({"type": "text", "text": text})
+        self.store.add_message(thread_id, "user", content)
+        yield from self._loop(user, thread_id)
+
+    def decide(self, user, call_id, approve):
+        """Approve or decline a waiting tool call, then resume the turn."""
+        call = self.store.get_tool_call(call_id)
+        if (not call or call["status"] != "pending"
+                or not self.store.get_thread(call["thread_id"], user["id"])):
+            raise NotAllowed("That isn't waiting for you.")
+
+        if approve:
+            # Exactly the saved call: same tool, same inputs. The model isn't asked again.
+            output, is_error = tools.run(call["name"], call["input"], self._ctx(user))
+            self.store.finish_tool_call(call_id, "approved", output, is_error, user["id"])
+            yield {"type": "tool", "call_id": call_id, "name": call["name"], "status": "approved"}
+        else:
+            self.store.finish_tool_call(
+                call_id, "declined", f"Not done: {user['name']} declined it.", decided_by=user["id"])
+            yield {"type": "tool", "call_id": call_id, "name": call["name"], "status": "declined"}
+
+        siblings = self.store.tool_calls_for_message(call["message_id"])
+        if any(c["status"] == "pending" for c in siblings):
+            yield {"type": "waiting"}  # more calls from the same step still need a decision
+            return
+        self.store.add_message(call["thread_id"], "user", self._results(call["message_id"]))
+        yield from self._loop(user, call["thread_id"])
+
+    # --- the loop --------------------------------------------------------------
+
+    def _loop(self, user, thread_id):
+        calls_this_turn = 0
+        for _ in range(guards.MAX_STEPS):
+            reply = None
+            for kind, data in self.model.stream(
+                    self.system, self.store.messages(thread_id), tools.schemas()):
+                if kind == "text":
+                    yield {"type": "text", "text": data}
+                else:
+                    reply = data
+            message_id = self.store.add_message(thread_id, "assistant", reply.content)
+            uses = [b for b in reply.content if b.get("type") == "tool_use"]
+
+            if reply.stop_reason == "pause_turn":
+                continue
+            if reply.stop_reason != "tool_use" or not uses:
+                if uses:  # cut off or refused mid-call: answer the calls without running them
+                    for use in uses:
+                        self._record(thread_id, message_id, use, "done",
+                                     "Not run: the request was cut off.", True)
+                    self.store.add_message(thread_id, "user", self._results(message_id))
+                if reply.stop_reason == "refusal":
+                    yield {"type": "done", "text": "Sorry, I can't help with that one."}
+                else:
+                    yield {"type": "done", "text": _text_of(reply.content)}
+                return
+
+            waiting = False
+            for use in uses:
+                calls_this_turn += 1
+                access = guards.access_for(use["name"])
+                if calls_this_turn > guards.MAX_TOOL_CALLS:
+                    self._record(thread_id, message_id, use, "done",
+                                 "Not run: too many tool calls in one turn.", True)
+                elif access == NEEDS_APPROVAL:
+                    call_id = self._record(thread_id, message_id, use, "pending")
+                    waiting = True
+                    yield {"type": "approval", "call_id": call_id,
+                           "name": use["name"], "input": use["input"]}
+                else:
+                    output, is_error = tools.run(use["name"], use["input"], self._ctx(user))
+                    call_id = self._record(thread_id, message_id, use, "done", output, is_error)
+                    yield {"type": "tool", "call_id": call_id, "name": use["name"],
+                           "status": "error" if is_error else "done"}
+
+            if waiting:
+                yield {"type": "waiting"}
+                return
+            self.store.add_message(thread_id, "user", self._results(message_id))
+
+        yield {"type": "done", "text": "I got stuck going back and forth on that. Can you try again?"}
+
+    # --- helpers ---------------------------------------------------------------
+
+    def _ctx(self, user):
+        return tools.Context(store=self.store, user=user)
+
+    def _record(self, thread_id, message_id, use, status, result=None, is_error=False):
+        return self.store.add_tool_call(
+            thread_id, message_id, use["id"], use["name"], use["input"],
+            guards.access_for(use["name"]), status, result, is_error)
+
+    def _results(self, message_id):
+        """tool_result blocks for every call in one assistant message, in order."""
+        return [
+            {"type": "tool_result", "tool_use_id": c["tool_use_id"],
+             "content": c["result"] or "", "is_error": c["is_error"]}
+            for c in self.store.tool_calls_for_message(message_id)
+        ]
+
+    def _messages_waiting(self, thread_id):
+        pending = self.store.tool_calls(thread_id, status="pending")
+        return sorted({c["message_id"] for c in pending})
+
+
+def _text_of(content):
+    return "\n".join(b["text"] for b in content if b.get("type") == "text").strip()

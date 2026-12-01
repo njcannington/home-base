@@ -1,0 +1,12 @@
+import json
+
+NAME = "list_groceries"
+DESCRIPTION = "Return every item on the grocery list as JSON."
+INPUT_SCHEMA = {"type": "object", "properties": {}}
+
+
+def run(ctx):
+    items = ctx.store.list_groceries()
+    if not items:
+        return "The grocery list is empty."
+    return json.dumps(items)
