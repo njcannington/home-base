@@ -26,6 +26,9 @@ input, textarea { font: inherit; color: var(--text); background: var(--panel); b
 #threads { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; }
 #threads a { display: block; padding: 8px; border-radius: 6px; color: var(--text); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #threads a.active, #threads a:hover { background: var(--bg); }
+#waiting h3 { margin: 0; font-size: .85rem; color: var(--muted); }
+#waiting-list { list-style: none; margin: 4px 0 0; padding: 0; }
+#waiting-list a { display: block; padding: 6px 8px; border-radius: 6px; background: var(--warn); color: var(--text); text-decoration: none; margin-bottom: 4px; }
 .who { color: var(--muted); font-size: .9rem; margin: 0; }
 .who a { color: var(--muted); }
 

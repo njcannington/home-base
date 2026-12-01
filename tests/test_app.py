@@ -58,9 +58,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.store = Store(Path(self.tmp.name) / "test.db")
-        self.store.set_user("Nic", "correct horse")
-        self.store.set_user("Molly", "battery staple")
-        self.nic, self.molly = sorted(self.store.list_users(), key=lambda u: u["name"] != "Nic")
+        self.store.set_user("Nic", "correct horse", "parent")
+        self.store.set_user("Molly", "battery staple", "parent")
+        self.store.set_user("Hudson", "kid password")
+        users = {u["name"]: u for u in self.store.list_users()}
+        self.nic, self.molly, self.hudson = users["Nic"], users["Molly"], users["Hudson"]
         self.model = FakeModel()
         self.agent = Agent(self.store, self.model)
 
@@ -180,6 +182,33 @@ class AgentTest(Base):
         with self.assertRaises(NotAllowed):
             list(self.agent.decide(self.molly, call_id, approve=True))
         self.assertEqual(self.store.list_threads(self.molly["id"]), [])
+
+    def test_parents_approve_kids_requests(self):
+        self.store.save_grocery("eggs", "12", "dairy & eggs", self.nic["id"])
+        self.model.add(uses(tool_use("t1", "clear_groceries", {})))
+        events = self.send(self.hudson, None, "clear the list")
+        approval = next(e for e in events if e["type"] == "approval")
+        self.assertFalse(approval["can_decide"])
+
+        with self.assertRaises(NotAllowed):  # kids can't approve, even their own
+            list(self.agent.decide(self.hudson, approval["call_id"], approve=True))
+        self.assertEqual([c["asked_by"] for c in self.store.kids_waiting()], ["Hudson"])
+
+        self.model.add(ends("Your mom said yes, the list is clear."))
+        events = list(self.agent.decide(self.molly, approval["call_id"], approve=True))
+        self.assertEqual(self.store.list_groceries(), [])
+        self.assertEqual(events[-1]["type"], "done")
+        self.assertEqual(self.store.get_tool_call(approval["call_id"])["decided_by"], self.molly["id"])
+        self.assertEqual(self.store.kids_waiting(), [])
+        # The resumed turn lands in Hudson's own conversation.
+        thread_id = self.store.get_tool_call(approval["call_id"])["thread_id"]
+        self.assertEqual(self.store.messages(thread_id)[-1]["role"], "assistant")
+
+    def test_a_parent_approves_their_own(self):
+        self.model.add(uses(tool_use("t1", "clear_groceries", {})))
+        events = self.send(self.nic, None, "clear the list")
+        self.assertTrue(next(e for e in events if e["type"] == "approval")["can_decide"])
+        self.assertEqual(self.store.kids_waiting(), [])
 
     def test_bad_tool_input_is_refused_before_running(self):
         output, is_error = tools.run("add_grocery_item", {"name": "milk", "section": "garage"},
@@ -337,6 +366,25 @@ class ServerTest(Base):
         self.assertEqual(
             self.client.post(f"/api/approvals/{call_id}", json={"approve": True}).status_code, 404)
         self.assertEqual(self.client.get("/api/threads").json(), [])
+
+    def test_parent_sees_and_approves_a_kids_request(self):
+        self.login("Hudson", "kid password")
+        self.model.add(uses(tool_use("t1", "clear_groceries", {})))
+        events = events_of(self.client.post("/api/chat", json={"text": "clear the list"}))
+        thread_id, call_id = events[0]["id"], events[1]["call_id"]
+        self.assertEqual(self.client.get("/api/approvals").json(), [])
+        self.assertEqual(
+            self.client.post(f"/api/approvals/{call_id}", json={"approve": True}).status_code, 404)
+
+        self.client.post("/api/logout", json={})
+        self.login()
+        waiting = self.client.get("/api/approvals").json()
+        self.assertEqual([(w["call_id"], w["asked_by"]) for w in waiting], [(call_id, "Hudson")])
+        # Nic can approve it but still can't read Hudson's conversation.
+        self.assertEqual(self.client.get(f"/api/threads/{thread_id}").status_code, 404)
+        self.model.add(ends("Cleared."))
+        events = events_of(self.client.post(f"/api/approvals/{call_id}", json={"approve": True}))
+        self.assertEqual(events[-1], {"type": "done", "text": "Cleared."})
 
     def test_bad_login_and_bad_requests(self):
         self.assertEqual(self.login(password="nope").status_code, 401)

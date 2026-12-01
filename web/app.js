@@ -59,11 +59,14 @@ function toolLine(name, status) {
   return add("tool", `${name.replaceAll("_", " ")} · ${STATUS[status] || status}`);
 }
 
-function approvalCard(callId, name, input) {
+// canDecide false: a kid's request, shown as waiting for a parent.
+function approvalCard(callId, name, input, canDecide = true, askedBy = null) {
   const card = document.createElement("div");
   card.className = "approval";
   const title = document.createElement("strong");
-  title.textContent = `Approve ${name.replaceAll("_", " ")}?`;
+  const what = name.replaceAll("_", " ");
+  title.textContent = askedBy ? `${askedBy} asked to ${what}. Approve?`
+    : canDecide ? `Approve ${what}?` : `${what}: waiting for a parent to approve`;
   const details = document.createElement("pre");
   details.textContent = Object.keys(input || {}).length ? JSON.stringify(input, null, 2) : "(no details)";
   const actions = document.createElement("div");
@@ -76,7 +79,8 @@ function approvalCard(callId, name, input) {
   yes.onclick = () => decide(card, callId, true);
   no.onclick = () => decide(card, callId, false);
   actions.append(yes, no);
-  card.append(title, details, actions);
+  card.append(title, details);
+  if (canDecide) card.append(actions);
   $("messages").append(card);
   card.scrollIntoView({ block: "end" });
 }
@@ -94,7 +98,7 @@ function handle(event, state) {
     toolLine(event.name, event.status);
   } else if (event.type === "approval") {
     state.bubble = null;
-    approvalCard(event.call_id, event.name, event.input);
+    approvalCard(event.call_id, event.name, event.input, event.can_decide);
   } else if (event.type === "done") {
     // The full reply is the final word (streamed pieces can repeat on a retry).
     if (event.text) (state.bubble ||= add("bubble assistant", "")).textContent = event.text;
@@ -116,6 +120,7 @@ async function run(path, body) {
     busy = false;
     $("send").disabled = false;
     loadThreads();
+    loadWaiting();
   }
 }
 
@@ -124,6 +129,31 @@ async function decide(card, callId, approve) {
   card.querySelectorAll("button").forEach((b) => (b.disabled = true));
   card.querySelector(".actions").textContent = approve ? "Approved" : "Declined";
   await run(`/api/approvals/${callId}`, { approve });
+}
+
+// --- kids' requests waiting for a parent -----------------------------------
+
+async function loadWaiting() {
+  const list = await (await api("/api/approvals")).json();
+  $("waiting").hidden = list.length === 0;
+  $("waiting-list").replaceChildren(...list.map((w) => {
+    const li = document.createElement("li");
+    const a = document.createElement("a");
+    a.href = "#";
+    a.textContent = `${w.asked_by}: ${w.name.replaceAll("_", " ")}`;
+    a.onclick = (e) => { e.preventDefault(); showWaiting(w); };
+    li.append(a);
+    return li;
+  }));
+}
+
+// A kid's request on its own: the parent sees the request, not the kid's chat.
+function showWaiting(w) {
+  threadId = null;
+  $("app").classList.remove("menu-open");
+  $("title").textContent = `From ${w.asked_by}: ${w.thread_title}`;
+  $("messages").replaceChildren();
+  approvalCard(w.call_id, w.name, w.input, true, w.asked_by);
 }
 
 // --- conversations --------------------------------------------------------
@@ -153,7 +183,7 @@ async function openThread(id) {
   $("title").textContent = thread.title;
   $("messages").replaceChildren();
   for (const item of thread.items) {
-    if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input);
+    if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input, item.can_decide);
     else if (item.role === "tool") toolLine(item.name, item.status);
     else add(`bubble ${item.role}`, item.text);
   }
@@ -181,6 +211,7 @@ async function showApp(user) {
   $("app").hidden = false;
   $("who").textContent = user.name;
   newChat();
+  loadWaiting();
 }
 
 $("login-form").onsubmit = async (e) => {

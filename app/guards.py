@@ -31,6 +31,14 @@ class Rejected(ValueError):
     """A message the agent won't take. The text is safe to show the user."""
 
 
+def can_decide(user, owner):
+    """Who may approve a call made in `owner`'s conversation: parents approve
+    their own, and any parent approves a kid's. Kids don't approve."""
+    if owner["role"] == "kid":
+        return user["role"] == "parent"
+    return user["id"] == owner["id"]
+
+
 def access_for(tool_name):
     return ACCESS.get(tool_name, NEEDS_APPROVAL)
 

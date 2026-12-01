@@ -22,7 +22,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .agent import Agent, NotAllowed
-from .guards import Rejected
+from .guards import Rejected, can_decide
 from .store import SESSION_DAYS, Store
 
 WEB = Path(__file__).resolve().parent.parent / "web"
@@ -101,8 +101,20 @@ def create_app(store=None, model=None):
         found = await run_in_threadpool(store.get_thread, thread_id, user["id"])
         if not found:
             return JSONResponse({"error": "No such conversation."}, status_code=404)
-        items = await run_in_threadpool(thread_view, store, thread_id)
+        items = await run_in_threadpool(thread_view, store, thread_id, user)
         return JSONResponse({"id": thread_id, "title": found["title"], "items": items})
+
+    @signed_in
+    async def waiting(request, user):
+        """Kids' calls waiting for a parent. Empty for kids."""
+        if user["role"] != "parent":
+            return JSONResponse([])
+        calls = await run_in_threadpool(store.kids_waiting)
+        return JSONResponse([
+            {"call_id": c["id"], "name": c["name"], "input": c["input"],
+             "asked_by": c["asked_by"], "thread_title": c["thread_title"]}
+            for c in calls
+        ])
 
     @signed_in
     async def chat(request, user):
@@ -130,6 +142,7 @@ def create_app(store=None, model=None):
         Route("/api/threads", threads),
         Route("/api/threads/{thread_id:int}", thread),
         Route("/api/chat", chat, methods=["POST"]),
+        Route("/api/approvals", waiting),
         Route("/api/approvals/{call_id:int}", approval, methods=["POST"]),
         Mount("/static", StaticFiles(directory=WEB), name="static"),
     ])
@@ -167,9 +180,9 @@ def _sse(event):
     return f"data: {json.dumps(event)}\n\n"
 
 
-def thread_view(store, thread_id):
-    """A saved thread as the page shows it: text bubbles and tool calls, not
-    the raw tool results."""
+def thread_view(store, thread_id, user):
+    """A saved thread (the user's own) as the page shows it: text bubbles and
+    tool calls, not the raw tool results."""
     calls = {c["tool_use_id"]: c for c in store.tool_calls(thread_id)}
     items = []
     for message in store.messages(thread_id):
@@ -182,7 +195,8 @@ def thread_view(store, thread_id):
             elif block.get("type") == "tool_use" and block["id"] in calls:
                 call = calls[block["id"]]
                 items.append({"role": "tool", "call_id": call["id"], "name": call["name"],
-                              "input": call["input"], "status": call["status"]})
+                              "input": call["input"], "status": call["status"],
+                              "can_decide": can_decide(user, user)})
     return items
 
 

@@ -27,7 +27,7 @@ From the repo root:
 
     python3 -m venv .venv && . .venv/bin/activate
     pip install -r app/requirements.txt
-    python3 -m app.users add Nic          # asks for a password
+    python3 -m app.users add Nic --parent   # asks for a password
     export ANTHROPIC_API_KEY=sk-ant-...
     python3 -m app.server
 
@@ -52,15 +52,23 @@ request or after a restart. Declining tells the model it wasn't done. If you
 send a new message instead, waiting calls are declined.
 
 Right now only `clear_groceries` needs approval; adding and removing items
-run straight away. Only the person whose conversation it is can approve.
+run straight away.
+
+Parents approve their own requests. A kid's request waits for any parent:
+it shows under "Waiting for you" in a parent's sidebar, with who asked and
+what it would do, and the kid sees it as waiting. Approving runs it as the
+kid and the reply lands in the kid's conversation. Parents don't see the
+rest of a kid's chat.
 
 ## Sign-in
 
-Each family member has a name and password (scrypt-hashed). Signing in sets
+Each family member has a name, a password (scrypt-hashed) and a role,
+parent or kid. Signing in sets
 an HttpOnly, SameSite=Strict cookie that lasts 30 days. Everyone sees only
 their own conversations; the grocery list is shared. There's no sign-up
-page: add people with `python3 -m app.users add <name>` (run it again to
-reset a password).
+page: add people with `python3 -m app.users add <name>` (kids) or
+`python3 -m app.users add <name> --parent`. Run it again to reset a password
+or change a role.
 
 ## Settings
 

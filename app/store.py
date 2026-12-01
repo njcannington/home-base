@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'kid',   -- parent | kid
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -91,6 +92,9 @@ class Store:
         with self._db() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript(SCHEMA)
+            columns = [r["name"] for r in db.execute("PRAGMA table_info(users)")]
+            if "role" not in columns:  # databases made before roles existed
+                db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'kid'")
 
     def _db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -100,25 +104,33 @@ class Store:
 
     # --- users and login sessions ------------------------------------------
 
-    def set_user(self, name, password):
-        """Add a user, or reset the password of one that exists."""
+    def set_user(self, name, password, role="kid"):
+        """Add a user, or reset the password and role of one that exists."""
+        if role not in ("parent", "kid"):
+            raise ValueError("role must be parent or kid")
         with self._db() as db:
             db.execute(
-                "INSERT INTO users (name, password_hash, created_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(name) DO UPDATE SET password_hash = excluded.password_hash",
-                (name, hash_password(password), time.time()),
+                "INSERT INTO users (name, password_hash, role, created_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET password_hash = excluded.password_hash, "
+                "role = excluded.role",
+                (name, hash_password(password), role, time.time()),
             )
 
     def list_users(self):
         with self._db() as db:
-            return [dict(r) for r in db.execute("SELECT id, name FROM users ORDER BY name")]
+            return [dict(r) for r in db.execute("SELECT id, name, role FROM users ORDER BY name")]
+
+    def get_user(self, user_id):
+        with self._db() as db:
+            row = db.execute("SELECT id, name, role FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
 
     def check_login(self, name, password):
         """The user, if the name and password match; otherwise None."""
         with self._db() as db:
             row = db.execute("SELECT * FROM users WHERE name = ?", (name,)).fetchone()
         if row and check_password(password, row["password_hash"]):
-            return {"id": row["id"], "name": row["name"]}
+            return {"id": row["id"], "name": row["name"], "role": row["role"]}
         if not row:
             hash_password(password)  # same work either way, so timing doesn't reveal names
         return None
@@ -137,7 +149,7 @@ class Store:
             return None
         with self._db() as db:
             row = db.execute(
-                "SELECT users.id, users.name FROM sessions JOIN users ON users.id = sessions.user_id "
+                "SELECT users.id, users.name, users.role FROM sessions JOIN users ON users.id = sessions.user_id "
                 "WHERE token_hash = ? AND expires_at > ?",
                 (_token_hash(token), time.time()),
             ).fetchone()
@@ -158,12 +170,14 @@ class Store:
             )
             return cur.lastrowid
 
-    def get_thread(self, thread_id, user_id):
-        """The thread, only if it belongs to this user."""
+    def get_thread(self, thread_id, user_id=None):
+        """The thread; with user_id, only if it belongs to that user."""
+        sql, args = "SELECT * FROM threads WHERE id = ?", [thread_id]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            args.append(user_id)
         with self._db() as db:
-            row = db.execute(
-                "SELECT * FROM threads WHERE id = ? AND user_id = ?", (thread_id, user_id)
-            ).fetchone()
+            row = db.execute(sql, args).fetchone()
         return dict(row) if row else None
 
     def list_threads(self, user_id):
@@ -225,6 +239,17 @@ class Store:
             args.append(status)
         with self._db() as db:
             return [_call(r) for r in db.execute(sql + " ORDER BY id", args)]
+
+    def kids_waiting(self):
+        """Kids' tool calls waiting for a parent, with who asked and where."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT tool_calls.*, users.name AS asked_by, threads.title AS thread_title "
+                "FROM tool_calls JOIN threads ON threads.id = tool_calls.thread_id "
+                "JOIN users ON users.id = threads.user_id "
+                "WHERE tool_calls.status = 'pending' AND users.role = 'kid' ORDER BY tool_calls.id"
+            )
+            return [_call(r) for r in rows]
 
     def tool_calls_for_message(self, message_id):
         with self._db() as db:

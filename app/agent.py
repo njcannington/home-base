@@ -13,7 +13,9 @@ the thread in the store is the whole state.
 
     {"type": "text", "text": "..."}                 reply text as it streams
     {"type": "tool", "call_id", "name", "status"}   a tool ran (done)
-    {"type": "approval", "call_id", "name", "input"} a tool is waiting for a yes
+    {"type": "approval", "call_id", "name", "input", "can_decide"}
+                                                    a tool is waiting for a yes
+                                                    (a kid's waits for a parent)
     {"type": "waiting"}                             turn paused for approvals
     {"type": "done", "text": "..."}                 the full reply
 """
@@ -69,15 +71,19 @@ class Agent:
         yield from self._loop(user, thread_id)
 
     def decide(self, user, call_id, approve):
-        """Approve or decline a waiting tool call, then resume the turn."""
+        """Approve or decline a waiting tool call, then resume the turn.
+
+        The call runs, and the turn resumes, as the person who asked
+        (the conversation's owner), whoever approved it."""
         call = self.store.get_tool_call(call_id)
-        if (not call or call["status"] != "pending"
-                or not self.store.get_thread(call["thread_id"], user["id"])):
+        thread = call and self.store.get_thread(call["thread_id"])
+        owner = thread and self.store.get_user(thread["user_id"])
+        if not call or call["status"] != "pending" or not guards.can_decide(user, owner):
             raise NotAllowed("That isn't waiting for you.")
 
         if approve:
             # Exactly the saved call: same tool, same inputs. The model isn't asked again.
-            output, is_error = tools.run(call["name"], call["input"], self._ctx(user))
+            output, is_error = tools.run(call["name"], call["input"], self._ctx(owner))
             self.store.finish_tool_call(call_id, "approved", output, is_error, user["id"])
             yield {"type": "tool", "call_id": call_id, "name": call["name"], "status": "approved"}
         else:
@@ -90,7 +96,7 @@ class Agent:
             yield {"type": "waiting"}  # more calls from the same step still need a decision
             return
         self.store.add_message(call["thread_id"], "user", self._results(call["message_id"]))
-        yield from self._loop(user, call["thread_id"])
+        yield from self._loop(owner, call["thread_id"])
 
     # --- the loop --------------------------------------------------------------
 
@@ -132,7 +138,8 @@ class Agent:
                     call_id = self._record(thread_id, message_id, use, "pending")
                     waiting = True
                     yield {"type": "approval", "call_id": call_id,
-                           "name": use["name"], "input": use["input"]}
+                           "name": use["name"], "input": use["input"],
+                           "can_decide": guards.can_decide(user, user)}
                 else:
                     output, is_error = tools.run(use["name"], use["input"], self._ctx(user))
                     call_id = self._record(thread_id, message_id, use, "done", output, is_error)

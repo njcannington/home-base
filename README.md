@@ -42,7 +42,7 @@ each family member, saved conversations, and an Approve button for actions
 that need a yes. Its first skill is the grocery list. To run it locally:
 
     pip install -r app/requirements.txt
-    python3 -m app.users add Nic
+    python3 -m app.users add Nic --parent
     export ANTHROPIC_API_KEY=sk-ant-...
     python3 -m app.server        # then open http://127.0.0.1:8000
 
