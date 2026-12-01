@@ -34,3 +34,8 @@ if you only use it at the desk.
 - `homebase/`: the engine (decay, brief selection, storage)
 - `entries/`: your ledger, one TOML-fronted Markdown file per item
 - `graveyard/`: retired entries
+
+## Agent
+
+`agent/` is the new Home Base agent: a prompt, skills and tools, starting
+with the grocery list. See `agent/README.md`.
