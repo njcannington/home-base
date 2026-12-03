@@ -17,6 +17,8 @@ def run(ctx):
     for o in plan["options"]:
         option = {"number": o["number"], "name": o["name"], "sale_items": o["sale_items"],
                   "votes": o["votes"]}
+        if o.get("go_to"):
+            option["go_to_meal"] = True
         if o["day"]:
             option.update(day=o["day"], pickup=o["pickup"])
         options.append(option)
