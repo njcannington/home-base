@@ -1,0 +1,23 @@
+# Template for ~/.config/systemd/user/home-base.service.
+# scripts/setup.sh fills in @REPO@ and installs it; edit this copy, then
+# run the script again.
+[Unit]
+Description=Home Base web app
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO@
+Environment=HOME_BASE_HOST=0.0.0.0
+Environment=HOME_BASE_PORT=8000
+# Keys and settings; values here win over the two defaults above.
+EnvironmentFile=@REPO@/.env
+ExecStart=@REPO@/.venv/bin/python -m app.server --host ${HOME_BASE_HOST} --port ${HOME_BASE_PORT}
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

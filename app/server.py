@@ -28,19 +28,20 @@ from .store import SESSION_DAYS, Store
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 COOKIE = "hb_session"
-# Set HOME_BASE_SECURE_COOKIE=1 once the app is served over https.
-SECURE_COOKIE = os.environ.get("HOME_BASE_SECURE_COOKIE") == "1"
-# Set HOME_BASE_ROUTING=off to run every turn on the large model.
-ROUTING = os.environ.get("HOME_BASE_ROUTING", "on") != "off"
 
 
 def create_app(store=None, model=None, routing=None):
+    # Settings are read here, not at import, so main() can load .env first.
+    # HOME_BASE_SECURE_COOKIE=1 once the app is served over https.
+    secure_cookie = os.environ.get("HOME_BASE_SECURE_COOKIE") == "1"
+    if routing is None:
+        # HOME_BASE_ROUTING=off runs every turn on the `default` model in models.toml.
+        routing = os.environ.get("HOME_BASE_ROUTING", "on") != "off"
     store = store or Store()
     if model is None:
-        from .model import ClaudeModel
+        from .model import Models
 
-        model = ClaudeModel()
-    routing = ROUTING if routing is None else routing
+        model = Models()
     agent = Agent(store, model, router=Router(model) if routing else None)
 
     def current_user(request):
@@ -80,7 +81,7 @@ def create_app(store=None, model=None, routing=None):
         token = await run_in_threadpool(store.start_session, user["id"])
         response = JSONResponse(user)
         response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
-                            samesite="strict", secure=SECURE_COOKIE)
+                            samesite="strict", secure=secure_cookie)
         return response
 
     async def logout(request):
@@ -212,7 +213,14 @@ def main():
 
     import uvicorn
 
-    uvicorn.run(create_app(), host=args.host, port=args.port)
+    from . import config
+
+    config.load_env()  # keys and settings from the repo's .env, if there is one
+    try:
+        app = create_app()
+    except config.ConfigError as err:
+        raise SystemExit(f"Home Base can't start: {err}")
+    uvicorn.run(app, host=args.host, port=args.port)
 
 
 if __name__ == "__main__":

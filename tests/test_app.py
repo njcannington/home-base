@@ -12,7 +12,7 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from app import agent, guards, tools
+from app import agent, config, guards, tools
 from app.agent import Agent, NotAllowed
 from app.model import Reply
 from app.server import create_app
@@ -27,21 +27,39 @@ def tool_use(id, name, args):
     return {"type": "tool_use", "id": id, "name": name, "input": args}
 
 
+# Three stand-in models, cheapest first, as models.toml would list them.
+TEST_MODELS = {
+    "router": "small", "rules": "small", "fallback": "medium", "default": "large",
+    "providers": {"anthropic": {"key": "TEST_KEY"}},
+    "models": [{"name": n, "provider": "anthropic", "id": f"{n}-model", "use_for": f"{n} jobs"}
+               for n in ("small", "medium", "large")],
+}
+
+
+def fake_catalog(data=TEST_MODELS, env=None):
+    return config.from_dict(data, {"TEST_KEY": "not-a-real-key"} if env is None else env)
+
+
 class FakeModel:
     """Replays canned replies and records what it was sent. `route_answer`
     is what the router model says (or an exception it raises)."""
 
-    def __init__(self, *replies):
+    def __init__(self, *replies, catalog=None):
         self.replies = list(replies)
         self.calls = []
-        self.route_answer = {"tier": "large", "reason": "test"}
+        self.route_answer = {"model": "large", "reason": "test"}
         self.route_calls = []
+        self.catalog = catalog or fake_catalog()
 
     def add(self, *replies):
         self.replies.extend(replies)
 
-    def model_id(self, tier):
-        return f"{tier}-model"
+    @property
+    def default_name(self):
+        return self.catalog.default
+
+    def model_id(self, name):
+        return self.catalog.get(name).id
 
     def route(self, system, text, schema):
         self.route_calls.append(text)
@@ -49,10 +67,12 @@ class FakeModel:
             raise self.route_answer
         return self.route_answer
 
-    def stream(self, system, messages, tools, tier="large"):
+    def stream(self, system, messages, tools, model):
         self.calls.append({"system": system, "messages": copy.deepcopy(messages), "tools": tools,
-                           "tier": tier})
+                           "model": model})
         reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
         for block in reply.content:
             if block["type"] == "text":
                 yield "text", block["text"]
@@ -287,13 +307,13 @@ class StoreTest(Base):
                          [{"name": "Eggs", "quantity": "18", "section": "dairy & eggs"}])
 
 
-class ClaudeModelTest(unittest.TestCase):
+class AnthropicStreamTest(unittest.TestCase):
     """The real model wrapper, with a stand-in for the Anthropic client."""
 
     def test_streams_text_and_returns_plain_dict_blocks(self):
         from types import SimpleNamespace as NS
 
-        from app.model import ClaudeModel
+        from app.model import Models
 
         class Block(NS):
             def model_dump(self, **kwargs):
@@ -318,10 +338,13 @@ class ClaudeModelTest(unittest.TestCase):
             return Stream()
 
         client = NS(beta=NS(messages=NS(stream=stream)))
-        out = list(ClaudeModel(client).stream("sys", [{"role": "user", "content": "hi"}], tools.schemas()))
+        models = Models(fake_catalog(), clients={"anthropic": client})
+        out = list(models.stream("sys", [{"role": "user", "content": "hi"}], tools.schemas(),
+                                 model="large"))
 
         self.assertEqual(out[:2], [("text", "Hel"), ("text", "lo")])
         self.assertEqual(out[2][1], Reply("end_turn", [{"type": "text", "text": "Hello"}]))
+        self.assertEqual(sent["model"], "large-model")
         self.assertEqual(sent["fallbacks"], "default")
         self.assertTrue(all(t["eager_input_streaming"] for t in sent["tools"]))
 
@@ -409,12 +432,8 @@ class ServerTest(Base):
     def test_model_failure_is_reported(self):
         self.login()
 
-        class Broken:
-            def stream(self, *args, **kwargs):
-                raise RuntimeError("no API key")
-                yield
-
-        client = TestClient(create_app(self.store, Broken()))
+        broken = FakeModel(RuntimeError("no API key"))
+        client = TestClient(create_app(self.store, broken, routing=False))
         client.cookies = self.client.cookies
         events = events_of(client.post("/api/chat", json={"text": "hi"}))
         self.assertEqual(events[-1]["type"], "error")

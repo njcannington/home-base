@@ -10,7 +10,12 @@ waits for an Approve tap. Its first skill is the grocery list.
   `POST /api/chat`, which streams the reply.
 - `agent.py`: the loop (model, run tools, repeat), hand-written. Pauses a
   turn when a tool needs a yes and resumes it on approval.
-- `model.py`: the one file that knows the provider, models, key and fallback.
+- `models.toml`: the models Home Base can use, cheapest first, and which
+  one routes, takes the obvious jobs, and catches a router failure.
+- `config.py`: reads `models.toml` and `.env`; leaves out any model whose
+  provider key isn't set.
+- `model.py`: the one file that calls the providers (Anthropic directly,
+  open models through OpenRouter).
 - `router.py`: picks which model answers each turn (see "How a message is
   routed"); its prompt is `prompts/router.md`.
 - `routes.py`: shows the routing log.
@@ -24,15 +29,18 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `users.py`: add family members from the command line.
 - `../web/`: the chat page (plain HTML, CSS and JavaScript, no build step).
 
-## Run it locally
+## Run it
 
-From the repo root:
+On the mini PC, follow `docs/setup.md`: `./scripts/setup.sh` installs
+everything, makes `.env` for the keys, and adds a service that restarts it
+after a reboot.
 
-    python3 -m venv .venv && . .venv/bin/activate
-    pip install -r app/requirements.txt
-    python3 -m app.users add Nic --parent   # asks for a password
-    export ANTHROPIC_API_KEY=sk-ant-...
-    python3 -m app.server
+By hand, from the repo root:
+
+    ./scripts/setup.sh --no-service         # .venv, packages and .env
+    nano .env                               # ANTHROPIC_API_KEY, OPENROUTER_API_KEY
+    .venv/bin/python -m app.users add Nic --parent
+    .venv/bin/python -m app.server
 
 Open http://127.0.0.1:8000 and sign in. To use it from your phone over
 Tailscale or your home network, run `python3 -m app.server --host 0.0.0.0`
@@ -43,7 +51,7 @@ an approval.
 
 Tests run offline with a stand-in model, no key needed:
 
-    python3 -m unittest tests.test_app
+    python3 -m unittest tests.test_app tests.test_router
 
 ## How approvals work
 
@@ -69,25 +77,36 @@ Each new message is routed once, and the whole turn (tool calls included)
 runs on that model:
 
 1. Rules first. Obvious small jobs ("add milk", "take eggs off the list",
-   "what's on the list", "thanks") go straight to the small model with no
-   router call.
+   "what's on the list", "thanks") go straight to the `rules` model
+   (Haiku) with no router call.
 2. Anything else goes to the router, Claude Haiku 5.5, which reads the
-   message plus the last few lines of the conversation and picks small,
-   medium or large. If the router fails or times out, the turn uses medium.
+   message plus the last few lines of the conversation and picks one of
+   the models in `models.toml` from their `use_for` lines. If the router
+   fails or times out, the turn uses the `fallback` model (Sonnet).
 
-| Tier   | Model             | Price per million tokens (in / out) |
-|--------|-------------------|-------------------------------------|
-| small  | Claude Haiku 5.5  | $0.10 / $0.50                       |
-| medium | Claude Sonnet 5.5 | $2 / $10                            |
-| large  | Claude Opus 5.5   | $4 / $20                            |
+| Name           | Model                        | Price per million tokens (in / out) |
+|----------------|------------------------------|-------------------------------------|
+| deepseek-flash | DeepSeek V4 Flash, OpenRouter (US hosts only) | about $0.09 / $0.18 |
+| haiku          | Claude Haiku 5.5             | $0.10 / $0.50                       |
+| sonnet         | Claude Sonnet 5.5            | $2 / $10                            |
+| opus           | Claude Opus 5.5              | $4 / $20                            |
+
+A model whose provider key isn't in `.env` is left out: the router never
+offers it and nothing moves up to it. DeepSeek goes only to DeepInfra or
+Azure (both US-hosted), never falls back to another host, and only to a
+host that supports tool calls. List jobs go to Haiku rather than DeepSeek
+because Claude is the safer bet with the list tools at nearly the same
+price; change `rules` in `models.toml` to try DeepSeek there.
 
 After each reply, a check looks for a reply that isn't usable: a refusal,
 a reply cut off at the length limit, a call to a tool that doesn't exist or
 with bad inputs, an empty answer, or saying something was added or removed
 when no tool ran. If one shows, that reply is thrown away before anything
 is saved or run, the page drops its text, and the same step is asked again
-one tier up (at most small to medium to large). Haiku has no server-side
-fallback on a refusal, so this is also how a Haiku refusal gets retried.
+of the next model down `models.toml` (at most three moves a turn). The
+same happens if the call itself fails, for example OpenRouter is down, as
+long as there's a bigger model to try. Haiku has no server-side fallback
+on a refusal, so this is also how a Haiku refusal gets retried.
 
 A turn that resumes after an approval stays on the model it was on.
 Routing only picks the model: every tool call goes through `guards.py`
@@ -99,8 +118,8 @@ Every pick and every move up is saved in the database. To read it:
     python3 -m app.routes --escalated   # only turns that had to move up
 
 A turn that keeps moving up from small, or a pick that should have gone
-bigger, is a misroute: adjust `prompts/router.md` or the rules in
-`router.py`.
+bigger, is a misroute: adjust a `use_for` line in `models.toml`,
+`prompts/router.md`, or the rules in `router.py`.
 
 ## Sign-in
 
@@ -114,13 +133,18 @@ or change a role.
 
 ## Settings
 
-- `HOME_BASE_ROUTING=off`: skip routing and run every turn on the large model
-- `HOME_BASE_MODEL_SMALL`, `HOME_BASE_MODEL_MEDIUM`, `HOME_BASE_MODEL_LARGE`:
-  the model for each tier (defaults above; `HOME_BASE_MODEL` still sets
-  the large one)
-- `HOME_BASE_ROUTER_MODEL`: the router (default `claude-haiku-5-5`)
-- `HOME_BASE_EFFORT`: `low` (default) up to `max`, for every tier; higher
-  thinks harder and costs more
+Keys and settings go in `.env` at the repo root (see `.env.example`); the
+service reads it, and so does `python3 -m app.server` run by hand.
+
+- `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`: a provider's models are used
+  only when its key is set. `OPENAI_API_KEY` is kept for images later.
+- `HOME_BASE_ROUTING=off`: skip routing and run every turn on the `default`
+  model in `models.toml` (Opus)
+- `HOME_BASE_MODELS_FILE`: a different models file
+- `HOME_BASE_EFFORT`: `low` (default) up to `max`, for the Claude models;
+  higher thinks harder and costs more
+- `HOME_BASE_HOST`, `HOME_BASE_PORT`: where the service listens (default
+  `0.0.0.0:8000`)
 - `HOME_BASE_DB`: the SQLite file (default `data/home-base.db`, not committed)
 - `HOME_BASE_SECURE_COOKIE=1`: once it's served over https
 
@@ -129,6 +153,6 @@ or change a role.
 - New skill: drop a Markdown file in `skills/`. No code change.
 - New tool: add a file to `tools/` and tag it in `guards.py`. Untagged
   tools need approval, and a test fails until you tag it.
-- Different model or provider: change `model.py`.
+- Different model: edit `models.toml`. A new provider: `model.py` too.
 - New skill that needs a bigger model: say so in `prompts/router.md`.
 - Postgres later: rewrite `store.py`; nothing else touches the database.

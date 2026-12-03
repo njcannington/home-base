@@ -10,11 +10,13 @@ Run add again to reset a password or change a role.
 import getpass
 import sys
 
+from .config import load_env
 from .store import Store
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    load_env()  # for HOME_BASE_DB
     store = Store()
     if argv[:1] == ["list"]:
         for user in store.list_users():

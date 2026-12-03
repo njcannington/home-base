@@ -3,19 +3,20 @@
 A turn is routed once, when the message arrives:
 
 1. Rules: obvious small jobs (add milk, what's on the list, thanks) go
-   straight to the small model, with no router call at all.
-2. Router: anything else goes to the router model (Haiku 5.5), which reads
-   the new message with a little of the conversation and picks a tier.
-   If the router fails, the turn uses the medium tier.
+   straight to the `rules` model in models.toml, with no router call.
+2. Router: anything else goes to the `router` model (Haiku 5.5), which
+   reads the new message with a little of the conversation and picks one
+   of the usable models from their `use_for` lines. If the router fails,
+   the turn uses the `fallback` model.
 
-The whole turn, tool calls included, then stays on that tier. After each
+The whole turn, tool calls included, then stays on that model. After each
 model reply, `check` looks for signs the reply isn't usable (a refusal, a
 cut-off reply, a call to a tool that doesn't exist or with bad inputs, an
 empty answer, or saying something changed when no tool ran). If one shows,
-the reply is thrown away before anything is saved or run, and the same step
-is asked again one tier up.
+or the call itself fails, the reply is thrown away before anything is saved
+or run, and the same step is asked of the next model down models.toml.
 
-A turn that resumes after an approval reuses the tier the turn was on.
+A turn that resumes after an approval reuses the model the turn was on.
 
 Routing only chooses the model. Every tool call still goes through
 guards.py the same way, whichever model asked for it.
@@ -30,22 +31,27 @@ from pathlib import Path
 
 from . import tools
 
-TIERS = ("small", "medium", "large")
-FALLBACK_TIER = "medium"   # when the router can't answer
-DEFAULT_TIER = "large"     # when routing is off
-MAX_ESCALATIONS = 2        # per turn: small -> medium -> large
+MAX_ESCALATIONS = 3        # moves up per turn
 
 PROMPT = (Path(__file__).parent / "prompts" / "router.md").read_text()
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "tier": {"type": "string", "enum": list(TIERS)},
-        "reason": {"type": "string"},
-    },
-    "required": ["tier", "reason"],
-    "additionalProperties": False,
-}
+
+def schema(names):
+    return {
+        "type": "object",
+        "properties": {
+            "model": {"type": "string", "enum": list(names)},
+            "reason": {"type": "string"},
+        },
+        "required": ["model", "reason"],
+        "additionalProperties": False,
+    }
+
+
+def prompt(catalog):
+    """The router prompt, listing the usable models (cheapest first)."""
+    lines = "\n".join(f"- {m.name}: {m.use_for}" for m in catalog.models)
+    return PROMPT.replace("{models}", lines)
 
 CONTEXT_MESSAGES = 6     # earlier messages the router sees
 CONTEXT_CHARS = 300      # of each
@@ -86,29 +92,42 @@ def by_rules(text):
 
 @dataclass
 class Pick:
-    tier: str
-    source: str   # rule | router | fallback | resume | escalation | off
+    model: str    # a model name from models.toml
+    source: str   # rule | router | fallback | resume | escalation
     reason: str
 
 
 class Router:
     def __init__(self, model):
+        """`model` is the Models object (or a stand-in) with its catalog."""
         self.model = model
+        self.catalog = model.catalog
 
     def pick(self, history, text):
-        """Choose a tier for a new message. `history` is the thread so far,
+        """Choose a model for a new message. `history` is the thread so far,
         without the new message."""
         reason = by_rules(text)
         if reason:
-            return Pick("small", "rule", reason)
+            return Pick(self.catalog.rules, "rule", reason)
+        if not self.catalog.router:
+            return Pick(self.catalog.fallback, "fallback", "router model's key isn't set")
+        names = self.catalog.names()
         try:
-            answer = self.model.route(PROMPT, router_input(history, text), SCHEMA)
-            tier = answer["tier"]
-            if tier not in TIERS:
-                raise ValueError(f"unknown tier {tier!r}")
-            return Pick(tier, "router", str(answer.get("reason", ""))[:200])
+            answer = self.model.route(prompt(self.catalog), router_input(history, text),
+                                      schema(names))
+            name = answer["model"]
+            if name not in names:
+                raise ValueError(f"unknown model {name!r}")
+            return Pick(name, "router", str(answer.get("reason", ""))[:200])
         except Exception as err:  # the router must never stop a chat
-            return Pick(FALLBACK_TIER, "fallback", f"router failed: {err}"[:200])
+            return Pick(self.catalog.fallback, "fallback", f"router failed: {err}"[:200])
+
+    def resume(self, name):
+        """The model to pick a turn back up on after an approval."""
+        return name if self.catalog.get(name) else self.catalog.fallback
+
+    def next_up(self, name):
+        return self.catalog.next_after(name)
 
 
 def router_input(history, text):
@@ -127,12 +146,6 @@ def _text_of(content):
     if isinstance(content, str):
         return content.strip()
     return " ".join(b["text"] for b in content if b.get("type") == "text").strip()
-
-
-def bigger(tier):
-    """The next tier up, or None from the top."""
-    i = TIERS.index(tier)
-    return TIERS[i + 1] if i + 1 < len(TIERS) else None
 
 
 # --- the check ---------------------------------------------------------------

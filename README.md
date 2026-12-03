@@ -39,11 +39,11 @@ if you only use it at the desk.
 
 `app/` and `web/` are the Home Base agent: a chat page with a sign-in for
 each family member, saved conversations, and an Approve button for actions
-that need a yes. Its first skill is the grocery list. To run it locally:
+that need a yes. Its first skill is the grocery list. To set it up on the
+mini PC (keys in `.env`, a service that restarts it after a reboot, and
+Tailscale for your phone), follow `docs/setup.md`, which starts with:
 
-    pip install -r app/requirements.txt
-    python3 -m app.users add Nic --parent
-    export ANTHROPIC_API_KEY=sk-ant-...
-    python3 -m app.server        # then open http://127.0.0.1:8000
+    ./scripts/setup.sh
 
-See `app/README.md` for how it fits together.
+See `app/README.md` for how it fits together, and `app/models.toml` for
+which models it uses.
