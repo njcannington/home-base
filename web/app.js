@@ -93,6 +93,10 @@ function handle(event, state) {
   } else if (event.type === "text") {
     state.bubble ||= add("bubble assistant", "");
     state.bubble.textContent += event.text;
+  } else if (event.type === "retry") {
+    // A bigger model is redoing that step; drop what the first one wrote.
+    if (state.bubble) state.bubble.remove();
+    state.bubble = null;
   } else if (event.type === "tool") {
     state.bubble = null;
     toolLine(event.name, event.status);

@@ -3,6 +3,12 @@
 A turn: send the thread to the model, run the tools it asks for, send the
 results back, and stop when it answers in plain text.
 
+Each turn runs on one model, picked when the message arrives (router.py):
+rules for obvious small jobs, otherwise a quick call to the router model.
+If a reply fails router.check, it's dropped before anything is saved or
+run and the step is asked again one size up. Routing only picks the model;
+every tool call goes through the same guards whichever model asked.
+
 A tool tagged NEEDS_APPROVAL doesn't run. Its call is saved with its exact
 inputs and the turn stops there. When someone approves (a separate request,
 maybe much later), `decide` runs exactly that saved call, adds the results
@@ -17,12 +23,14 @@ the thread in the store is the whole state.
                                                     a tool is waiting for a yes
                                                     (a kid's waits for a parent)
     {"type": "waiting"}                             turn paused for approvals
+    {"type": "retry"}                               drop the reply text streamed so
+                                                    far; a bigger model is redoing it
     {"type": "done", "text": "..."}                 the full reply
 """
 
 from pathlib import Path
 
-from . import guards, tools
+from . import guards, router, tools
 from .guards import NEEDS_APPROVAL
 
 HERE = Path(__file__).parent
@@ -40,9 +48,12 @@ class NotAllowed(Exception):
 
 
 class Agent:
-    def __init__(self, store, model, base_dir=HERE):
+    def __init__(self, store, model, base_dir=HERE, router=None):
+        """`router`: a router.Router, or None to run every turn on the large
+        model with no routing."""
         self.store = store
         self.model = model
+        self.router = router
         self.system = build_system_prompt(base_dir)
 
     # --- entry points ----------------------------------------------------------
@@ -56,6 +67,12 @@ class Agent:
         elif not self.store.get_thread(thread_id, user["id"]):
             raise NotAllowed("No such conversation.")
 
+        tier = router.DEFAULT_TIER
+        if self.router:
+            pick = self.router.pick(self.store.messages(thread_id), text)
+            tier = pick.tier
+            self._log_route(thread_id, user, text, pick.tier, pick.source, pick.reason)
+
         # If calls are still waiting, the user moved on: decline them so the
         # history stays valid (every tool call needs a result).
         content = []
@@ -68,7 +85,7 @@ class Agent:
             content += self._results(message_id)
         content.append({"type": "text", "text": text})
         self.store.add_message(thread_id, "user", content)
-        yield from self._loop(user, thread_id)
+        yield from self._loop(user, thread_id, tier)
 
     def decide(self, user, call_id, approve):
         """Approve or decline a waiting tool call, then resume the turn.
@@ -96,20 +113,38 @@ class Agent:
             yield {"type": "waiting"}  # more calls from the same step still need a decision
             return
         self.store.add_message(call["thread_id"], "user", self._results(call["message_id"]))
-        yield from self._loop(owner, call["thread_id"])
+        # Pick the turn back up on the model it was on.
+        tier = router.DEFAULT_TIER
+        if self.router:
+            tier = self.store.last_route_tier(call["thread_id"]) or router.FALLBACK_TIER
+            self._log_route(call["thread_id"], owner, "", tier, "resume", "after an approval")
+        yield from self._loop(owner, call["thread_id"], tier, acted=True)
 
     # --- the loop --------------------------------------------------------------
 
-    def _loop(self, user, thread_id):
+    def _loop(self, user, thread_id, tier, acted=False):
         calls_this_turn = 0
+        escalations = 0
         for _ in range(guards.MAX_STEPS):
             reply = None
             for kind, data in self.model.stream(
-                    self.system, self.store.messages(thread_id), tools.schemas()):
+                    self.system, self.store.messages(thread_id), tools.schemas(), tier=tier):
                 if kind == "text":
                     yield {"type": "text", "text": data}
                 else:
                     reply = data
+
+            # A reply that fails the check is dropped (nothing saved, nothing
+            # run) and the same step is asked of the next model up.
+            problem = self.router and router.check(reply, acted or calls_this_turn > 0)
+            up = problem and escalations < router.MAX_ESCALATIONS and router.bigger(tier)
+            if up:
+                escalations += 1
+                tier = up
+                self._log_route(thread_id, user, "", tier, "escalation", problem)
+                yield {"type": "retry"}
+                continue
+
             message_id = self.store.add_message(thread_id, "assistant", reply.content)
             uses = [b for b in reply.content if b.get("type") == "tool_use"]
 
@@ -154,6 +189,10 @@ class Agent:
         yield {"type": "done", "text": "I got stuck going back and forth on that. Can you try again?"}
 
     # --- helpers ---------------------------------------------------------------
+
+    def _log_route(self, thread_id, user, message, tier, source, reason):
+        model_id = getattr(self.model, "model_id", lambda t: t)(tier)
+        self.store.add_route(thread_id, user["id"], message, tier, model_id, source, reason)
 
     def _ctx(self, user):
         return tools.Context(store=self.store, user=user)

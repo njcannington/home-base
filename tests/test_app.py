@@ -28,17 +28,30 @@ def tool_use(id, name, args):
 
 
 class FakeModel:
-    """Replays canned replies and records what it was sent."""
+    """Replays canned replies and records what it was sent. `route_answer`
+    is what the router model says (or an exception it raises)."""
 
     def __init__(self, *replies):
         self.replies = list(replies)
         self.calls = []
+        self.route_answer = {"tier": "large", "reason": "test"}
+        self.route_calls = []
 
     def add(self, *replies):
         self.replies.extend(replies)
 
-    def stream(self, system, messages, tools):
-        self.calls.append({"system": system, "messages": copy.deepcopy(messages), "tools": tools})
+    def model_id(self, tier):
+        return f"{tier}-model"
+
+    def route(self, system, text, schema):
+        self.route_calls.append(text)
+        if isinstance(self.route_answer, Exception):
+            raise self.route_answer
+        return self.route_answer
+
+    def stream(self, system, messages, tools, tier="large"):
+        self.calls.append({"system": system, "messages": copy.deepcopy(messages), "tools": tools,
+                           "tier": tier})
         reply = self.replies.pop(0)
         for block in reply.content:
             if block["type"] == "text":
@@ -397,7 +410,7 @@ class ServerTest(Base):
         self.login()
 
         class Broken:
-            def stream(self, *args):
+            def stream(self, *args, **kwargs):
                 raise RuntimeError("no API key")
                 yield
 

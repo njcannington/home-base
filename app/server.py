@@ -23,21 +23,25 @@ from starlette.staticfiles import StaticFiles
 
 from .agent import Agent, NotAllowed
 from .guards import Rejected, can_decide
+from .router import Router
 from .store import SESSION_DAYS, Store
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 COOKIE = "hb_session"
 # Set HOME_BASE_SECURE_COOKIE=1 once the app is served over https.
 SECURE_COOKIE = os.environ.get("HOME_BASE_SECURE_COOKIE") == "1"
+# Set HOME_BASE_ROUTING=off to run every turn on the large model.
+ROUTING = os.environ.get("HOME_BASE_ROUTING", "on") != "off"
 
 
-def create_app(store=None, model=None):
+def create_app(store=None, model=None, routing=None):
     store = store or Store()
     if model is None:
         from .model import ClaudeModel
 
         model = ClaudeModel()
-    agent = Agent(store, model)
+    routing = ROUTING if routing is None else routing
+    agent = Agent(store, model, router=Router(model) if routing else None)
 
     def current_user(request):
         return store.user_for_session(request.cookies.get(COOKIE))
