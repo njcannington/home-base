@@ -15,6 +15,12 @@ maybe much later), `decide` runs exactly that saved call, adds the results
 and picks the turn back up. Nothing is held in memory between requests;
 the thread in the store is the whole state.
 
+A check-in (`check_in`) is a turn nobody typed: the scheduler asks Sidney
+to write someone a message, like a morning brief. Its instructions are
+saved hidden, so the thread opens with Sidney's message and the person can
+reply to it like any chat. Check-ins only look things up: a tool that
+would change anything isn't run, since nobody is there to ask.
+
 `send` and `decide` are generators of small event dicts the web page shows:
 
     {"type": "text", "text": "..."}                 reply text as it streams
@@ -28,10 +34,11 @@ the thread in the store is the whole state.
     {"type": "done", "text": "..."}                 the full reply
 """
 
+from datetime import datetime
 from pathlib import Path
 
 from . import guards, router, tools
-from .guards import NEEDS_APPROVAL
+from .guards import NEEDS_APPROVAL, READ
 
 HERE = Path(__file__).parent
 
@@ -124,9 +131,29 @@ class Agent:
             self._log_route(call["thread_id"], owner, "", name, "resume", "after an approval")
         yield from self._loop(owner, call["thread_id"], name, acted=True)
 
+    def check_in(self, user, title, instructions, now=None):
+        """Have Sidney write `user` a message first, in a new thread.
+        Returns (thread_id, the message text)."""
+        now = now or datetime.now()
+        thread_id = self.store.new_thread(user["id"], title)
+        prompt = (HERE / "prompts" / "check_in.md").read_text().format(
+            name=user["name"], role=user["role"], title=title, instructions=instructions,
+            when=now.strftime("%A %B %-d, %-I:%M %p"))
+        self.store.add_message(thread_id, "user", [{"type": "text", "text": prompt}], hidden=True)
+        name = self.model.default_name
+        if self.router:
+            pick = self.router.pick([], instructions)
+            name = pick.model
+            self._log_route(thread_id, user, f"check-in: {title}", name, pick.source, pick.reason)
+        text = ""
+        for event in self._loop(user, thread_id, name, read_only=True):
+            if event["type"] == "done":
+                text = event["text"]
+        return thread_id, text
+
     # --- the loop --------------------------------------------------------------
 
-    def _loop(self, user, thread_id, name, acted=False):
+    def _loop(self, user, thread_id, name, acted=False, read_only=False):
         calls_this_turn = 0
         escalations = 0
         for _ in range(guards.MAX_STEPS):
@@ -179,6 +206,10 @@ class Agent:
                 if calls_this_turn > guards.MAX_TOOL_CALLS:
                     self._record(thread_id, message_id, use, "done",
                                  "Not run: too many tool calls in one turn.", True)
+                elif read_only and access != READ:
+                    self._record(thread_id, message_id, use, "done",
+                                 "Not run: a check-in only looks things up. Offer it in "
+                                 "your message instead, and do it if they reply yes.", True)
                 elif access == NEEDS_APPROVAL:
                     call_id = self._record(thread_id, message_id, use, "pending")
                     waiting = True

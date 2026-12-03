@@ -31,6 +31,10 @@ ACCESS = {
     "list_pantry": READ,
     "add_pantry_item": SAFE,
     "remove_pantry_item": SAFE,
+    # Check-ins: only the person's own, and easy to undo.
+    "list_check_ins": READ,
+    "set_check_in": SAFE,
+    "remove_check_in": SAFE,
 }
 
 MAX_STEPS = 10           # model calls per turn, so a confused model can't loop forever
