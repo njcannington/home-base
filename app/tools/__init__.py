@@ -7,7 +7,9 @@ Each tool file defines:
     INPUT_SCHEMA  JSON schema of its arguments
     run(ctx, **args) -> str
 
-`ctx` carries the store and the signed-in user, so a tool acts as that user.
+`ctx` carries the store and the signed-in user, so a tool acts as that user,
+plus the Kroger client and today's date (both None normally: tools make the
+client from .env and use the real date; tests pass their own).
 To add a tool, add a file here and tag it in guards.py. Files starting with
 "_" are helpers, not tools.
 """
@@ -21,7 +23,9 @@ from dataclasses import dataclass
 @dataclass
 class Context:
     store: object  # app.store.Store
-    user: dict     # {"id": ..., "name": ...}
+    user: dict     # {"id": ..., "name": ..., "role": ...}
+    kroger: object = None   # app.kroger.Kroger
+    today: object = None    # datetime.date
 
 
 def _discover():

@@ -20,6 +20,17 @@ ACCESS = {
     "remove_grocery_item": SAFE,
     # Wipes the whole list and can't be undone, so it asks first.
     "clear_groceries": NEEDS_APPROVAL,
+    # Weekly dinner plan. Kroger is only read (prices and sales); nothing
+    # here orders, pays or touches a Kroger cart.
+    "kroger_sales": READ,
+    "kroger_price": READ,
+    "show_dinner_vote": READ,
+    "propose_dinners": SAFE,
+    "vote_dinners": SAFE,
+    "choose_dinners": SAFE,      # parents only; adds to the home list, easy to undo
+    "list_pantry": READ,
+    "add_pantry_item": SAFE,
+    "remove_pantry_item": SAFE,
 }
 
 MAX_STEPS = 10           # model calls per turn, so a confused model can't loop forever

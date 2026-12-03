@@ -1,7 +1,8 @@
 import json
 
 NAME = "list_groceries"
-DESCRIPTION = "Return every item on the grocery list as JSON."
+DESCRIPTION = ("Return every item on the grocery list as JSON. Items the dinner plan added "
+               "also have the dinners they're for (`meal`) and their Kroger `pickup` day.")
 INPUT_SCHEMA = {"type": "object", "properties": {}}
 
 

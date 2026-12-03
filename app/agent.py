@@ -48,12 +48,16 @@ class NotAllowed(Exception):
 
 
 class Agent:
-    def __init__(self, store, model, base_dir=HERE, router=None):
+    def __init__(self, store, model, base_dir=HERE, router=None, kroger=None, today=None):
         """`router`: a router.Router, or None to run every turn on the
-        model's default (models.toml `default`) with no routing."""
+        model's default (models.toml `default`) with no routing.
+        `kroger` and `today` are for tests; normally the tools make the
+        Kroger client from .env and use the real date."""
         self.store = store
         self.model = model
         self.router = router
+        self.kroger = kroger
+        self.today = today
         self.system = build_system_prompt(base_dir)
 
     # --- entry points ----------------------------------------------------------
@@ -201,7 +205,7 @@ class Agent:
                              source, reason)
 
     def _ctx(self, user):
-        return tools.Context(store=self.store, user=user)
+        return tools.Context(store=self.store, user=user, kroger=self.kroger, today=self.today)
 
     def _record(self, thread_id, message_id, use, status, result=None, is_error=False):
         return self.store.add_tool_call(
