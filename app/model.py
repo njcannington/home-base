@@ -1,8 +1,9 @@
-"""The one file that knows the model provider, the models, the key and fallback.
+"""The one file that talks to model providers.
 
-Everything else talks to a model through two methods:
+Which models exist is in models.toml (read by config.py). This file knows
+how to call each provider. Everything else talks to a model through:
 
-`stream(system, messages, tools, tier="large")`, a generator that yields:
+`stream(system, messages, tools, model=name)`, a generator that yields:
 
     ("text", "...")    pieces of the reply as they arrive
     ("reply", Reply)   once, at the end: the whole reply
@@ -10,33 +11,29 @@ Everything else talks to a model through two methods:
 `route(system, text, schema)`, one quick call to the router model that
 returns a dict matching `schema` (see router.py).
 
-A tier is a size of model, not a name: router.py picks "small", "medium"
-or "large" and this file says which model each one is. Switching providers
-or models means changing this file only. Tests pass in their own stand-in
-with the same methods.
+Conversations are saved in Anthropic's message format. OpenRouter speaks
+the OpenAI chat format, so its calls are translated on the way out and
+the reply is translated back before it's saved. Tests pass in their own
+stand-in with the same methods.
 """
 
 import json
 import os
+import re
+import uuid
 from dataclasses import dataclass
 
-# Which model each tier uses. HOME_BASE_MODEL still works for the large one.
-TIER_MODELS = {
-    "small": os.environ.get("HOME_BASE_MODEL_SMALL", "claude-haiku-5-5"),
-    "medium": os.environ.get("HOME_BASE_MODEL_MEDIUM", "claude-sonnet-5-5"),
-    "large": os.environ.get("HOME_BASE_MODEL_LARGE")
-    or os.environ.get("HOME_BASE_MODEL", "claude-opus-5-5"),
-}
-ROUTER_MODEL = os.environ.get("HOME_BASE_ROUTER_MODEL", "claude-haiku-5-5")
-EFFORT = os.environ.get("HOME_BASE_EFFORT", "low")  # low | medium | high | xhigh | max
+from . import config
+
 MAX_TOKENS = 64000
+OPENROUTER_MAX_TOKENS = 16000
 ROUTER_MAX_TOKENS = 1024
 ROUTER_TIMEOUT = 15  # seconds; a slow router falls back instead of stalling the chat
 BAD_JSON_RETRIES = 2
 
 # Models the API can't retry on a fallback model when they decline on a
 # safety check. On these, a refusal fails router.check and the turn moves
-# up a tier instead.
+# up to the next model instead.
 NO_SERVER_FALLBACK = {"claude-haiku-5-5"}
 
 
@@ -46,36 +43,96 @@ class Reply:
     content: list     # content blocks as plain dicts, ready to save and resend
 
 
-class ClaudeModel:
-    def __init__(self, client=None):
-        if client is None:
-            import anthropic  # only needed when talking to the real API
+class Models:
+    def __init__(self, catalog=None, clients=None):
+        self.catalog = catalog or config.load()
+        self.clients = dict(clients or {})  # provider -> client; made when first needed
 
-            client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY
-        self.client = client
+    @property
+    def default_name(self):
+        return self.catalog.default
 
-    def model_id(self, tier):
-        return TIER_MODELS[tier]
+    def model_id(self, name):
+        return self.catalog.get(name).id
 
-    def stream(self, system, messages, tools, tier="large"):
-        model = TIER_MODELS[tier]
+    def stream(self, system, messages, tools, model):
+        spec = self.catalog.get(model)
+        if spec.provider == "anthropic":
+            return self._anthropic_stream(spec, system, messages, tools)
+        if spec.provider == "openrouter":
+            return self._openrouter_stream(spec, system, messages, tools)
+        raise config.ConfigError(f"unknown provider {spec.provider}")
+
+    def route(self, system, text, schema):
+        """Ask the router model to classify `text`. Returns the parsed JSON;
+        raises if the call fails or the answer isn't usable."""
+        spec = self.catalog.get(self.catalog.router)
+        if spec.provider == "anthropic":
+            client = self._client("anthropic").with_options(timeout=ROUTER_TIMEOUT, max_retries=1)
+            message = client.messages.create(
+                model=spec.id,
+                max_tokens=ROUTER_MAX_TOKENS,
+                system=system,
+                messages=[{"role": "user", "content": text}],
+                # A one-word classification doesn't need thinking; skipping it
+                # keeps the extra step fast and nearly free.
+                thinking={"type": "disabled"},
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+            )
+            if message.stop_reason != "end_turn":
+                raise ValueError(f"router stopped with {message.stop_reason}")
+            return json.loads(next(b.text for b in message.content if b.type == "text"))
+
+        client = self._client(spec.provider).with_options(timeout=ROUTER_TIMEOUT, max_retries=1)
+        response = client.chat.completions.create(
+            model=spec.id,
+            max_tokens=ROUTER_MAX_TOKENS,
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": text}],
+            response_format={"type": "json_schema",
+                             "json_schema": {"name": "pick", "strict": True, "schema": schema}},
+            **_openrouter_extra(spec),
+        )
+        choice = response.choices[0]
+        if choice.finish_reason not in ("stop", None):
+            raise ValueError(f"router stopped with {choice.finish_reason}")
+        return json.loads(choice.message.content)
+
+    # --- providers -------------------------------------------------------------
+
+    def _client(self, provider):
+        if provider not in self.clients:
+            settings = self.catalog.providers[provider]
+            if provider == "anthropic":
+                import anthropic
+
+                self.clients[provider] = anthropic.Anthropic(api_key=settings["api_key"])
+            else:
+                import openai  # OpenRouter speaks the OpenAI API
+
+                self.clients[provider] = openai.OpenAI(
+                    api_key=settings["api_key"], base_url=settings["base_url"])
+        return self.clients[provider]
+
+    def _anthropic_stream(self, spec, system, messages, tools):
+        client = self._client("anthropic")
         # Tool inputs stream as they're generated; tools/__init__.py checks
         # each input against its schema before anything runs.
         tools = [{**t, "eager_input_streaming": True} for t in tools]
         extra = {}
-        if model not in NO_SERVER_FALLBACK:
+        if spec.id not in NO_SERVER_FALLBACK:
             # If the model declines on a safety check, the API retries on a
             # fallback model instead of returning nothing.
             extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
         for attempt in range(BAD_JSON_RETRIES + 1):
             try:
-                with self.client.beta.messages.stream(
-                    model=model,
+                with client.beta.messages.stream(
+                    model=spec.id,
                     max_tokens=MAX_TOKENS,
                     system=system,
                     tools=tools,
                     messages=messages,
-                    output_config={"effort": EFFORT},
+                    # HOME_BASE_EFFORT: low | medium | high | xhigh | max
+                    output_config={"effort": os.environ.get("HOME_BASE_EFFORT", "low")},
                     **extra,
                 ) as stream:
                     for text in stream.text_stream:
@@ -90,19 +147,80 @@ class ClaudeModel:
         content = [b.model_dump(mode="json", exclude_none=True) for b in message.content]
         yield "reply", Reply(message.stop_reason, content)
 
-    def route(self, system, text, schema):
-        """Ask the router model to classify `text`. Returns the parsed JSON;
-        raises if the call fails or the answer isn't usable."""
-        message = self.client.with_options(timeout=ROUTER_TIMEOUT, max_retries=1).messages.create(
-            model=ROUTER_MODEL,
-            max_tokens=ROUTER_MAX_TOKENS,
-            system=system,
-            messages=[{"role": "user", "content": text}],
-            # A one-word classification doesn't need thinking; skipping it
-            # keeps the extra step fast and nearly free.
-            thinking={"type": "disabled"},
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
+    def _openrouter_stream(self, spec, system, messages, tools):
+        # Not streamed: the reply arrives whole, then shows at once.
+        response = self._client(spec.provider).chat.completions.create(
+            model=spec.id,
+            max_tokens=OPENROUTER_MAX_TOKENS,
+            messages=to_openai_messages(system, messages),
+            tools=[{"type": "function", "function": {
+                "name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
+                for t in tools],
+            **_openrouter_extra(spec),
         )
-        if message.stop_reason != "end_turn":
-            raise ValueError(f"router stopped with {message.stop_reason}")
-        return json.loads(next(b.text for b in message.content if b.type == "text"))
+        reply = from_openai_choice(response.choices[0])
+        text = "".join(b["text"] for b in reply.content if b["type"] == "text")
+        if text:
+            yield "text", text
+        yield "reply", reply
+
+
+def _openrouter_extra(spec):
+    provider = spec.options.get("openrouter_provider")
+    return {"extra_body": {"provider": provider}} if provider else {}
+
+
+# --- translating to and from the OpenAI chat format ---------------------------
+
+_STOP = {"stop": "end_turn", "tool_calls": "tool_use", "length": "max_tokens",
+         "content_filter": "refusal"}
+_TOOL_ID = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")  # what Anthropic accepts as a tool_use id
+
+
+def to_openai_messages(system, messages):
+    out = [{"role": "system", "content": system}]
+    for message in messages:
+        content = message["content"]
+        if isinstance(content, str):
+            out.append({"role": message["role"], "content": content})
+            continue
+        if message["role"] == "assistant":
+            text = "".join(b["text"] for b in content if b.get("type") == "text")
+            calls = [{"id": b["id"], "type": "function",
+                      "function": {"name": b["name"], "arguments": json.dumps(b["input"])}}
+                     for b in content if b.get("type") == "tool_use"]
+            entry = {"role": "assistant", "content": text or None}
+            if calls:
+                entry["tool_calls"] = calls
+            out.append(entry)  # thinking blocks are Claude's own and are left out
+        else:
+            for b in content:
+                if b.get("type") == "tool_result":
+                    result = b.get("content") or ""
+                    if b.get("is_error"):
+                        result = f"Error: {result}"
+                    out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": result})
+            text = "\n".join(b["text"] for b in content if b.get("type") == "text")
+            if text:
+                out.append({"role": "user", "content": text})
+    return out
+
+
+def from_openai_choice(choice):
+    """An OpenAI-format choice as a Reply in Anthropic's format, ready to save."""
+    msg = choice.message
+    content = []
+    if msg.content:
+        content.append({"type": "text", "text": msg.content})
+    for call in msg.tool_calls or []:
+        try:
+            args = json.loads(call.function.arguments or "{}")
+        except ValueError:
+            # Unreadable inputs fail router.check, so a bigger model redoes the step.
+            args = {"_unreadable_input": call.function.arguments}
+        call_id = call.id if call.id and _TOOL_ID.match(call.id) else f"toolu_{uuid.uuid4().hex}"
+        content.append({"type": "tool_use", "id": call_id, "name": call.function.name, "input": args})
+    stop = _STOP.get(choice.finish_reason, "end_turn")
+    if stop == "end_turn" and msg.tool_calls:
+        stop = "tool_use"
+    return Reply(stop, content)

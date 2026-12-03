@@ -61,15 +61,15 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     decided_by INTEGER REFERENCES users(id),
     created_at REAL NOT NULL
 );
--- One row per routing pick, plus one per move up a tier (see router.py).
+-- One row per routing pick, plus one per move up to a bigger model (see router.py).
 -- source: rule | router | fallback | resume | escalation
 CREATE TABLE IF NOT EXISTS routing_log (
     id INTEGER PRIMARY KEY,
     thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     message TEXT NOT NULL,       -- start of the message that was routed ('' when not a new message)
-    tier TEXT NOT NULL,          -- small | medium | large
-    model TEXT NOT NULL,
+    name TEXT NOT NULL,          -- the model's name in models.toml
+    model TEXT NOT NULL,         -- the provider's model id
     source TEXT NOT NULL,
     reason TEXT NOT NULL,
     created_at REAL NOT NULL
@@ -274,26 +274,26 @@ class Store:
 
     # --- routing log -------------------------------------------------------------
 
-    def add_route(self, thread_id, user_id, message, tier, model, source, reason):
+    def add_route(self, thread_id, user_id, message, name, model, source, reason):
         with self._db() as db:
             db.execute(
-                "INSERT INTO routing_log (thread_id, user_id, message, tier, model, source, "
+                "INSERT INTO routing_log (thread_id, user_id, message, name, model, source, "
                 "reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (thread_id, user_id, message[:200], tier, model, source, reason, time.time()),
+                (thread_id, user_id, message[:200], name, model, source, reason, time.time()),
             )
 
-    def last_route_tier(self, thread_id):
-        """The tier this thread's latest turn ended up on, or None."""
+    def last_route(self, thread_id):
+        """The model name this thread's latest turn ended up on, or None."""
         with self._db() as db:
             row = db.execute(
-                "SELECT tier FROM routing_log WHERE thread_id = ? ORDER BY id DESC LIMIT 1",
+                "SELECT name FROM routing_log WHERE thread_id = ? ORDER BY id DESC LIMIT 1",
                 (thread_id,),
             ).fetchone()
-        return row["tier"] if row else None
+        return row["name"] if row else None
 
     def routes(self, limit=50, escalated_only=False):
         """Recent routing rows, newest first, with who sent the message. With
-        escalated_only, just the turns that had to move up a tier: each move
+        escalated_only, just the turns that had to move up a model: each move
         plus the pick it moved up from."""
         where = ""
         if escalated_only:

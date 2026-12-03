@@ -3,3 +3,5 @@ __pycache__/
 .worktrees/
 .superpowers/
 data/
+.env
+.venv/

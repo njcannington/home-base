@@ -1,0 +1,56 @@
+# The models Home Base can use. router.py and model.py read this file.
+#
+# Models are listed cheapest first. When a reply fails the check in
+# router.py, the same step is redone by the next model down the list.
+#
+# A model whose provider key isn't set (in .env) is left out: the router
+# never offers it and nothing moves up to it. With no Anthropic key, for
+# example, everything runs on OpenRouter.
+#
+# To change what goes where, edit `use_for`: the router reads it.
+
+router = "haiku"     # picks a model for each new message
+rules = "haiku"      # where obvious list jobs go ("add milk"), skipping the router
+fallback = "sonnet"  # when the router fails or isn't available
+default = "opus"     # for every turn when HOME_BASE_ROUTING=off
+
+[providers.anthropic]
+key = "ANTHROPIC_API_KEY"
+
+[providers.openrouter]
+key = "OPENROUTER_API_KEY"
+base_url = "https://openrouter.ai/api/v1"
+
+# OpenAI (OPENAI_API_KEY) is kept in .env for image generation later. It
+# isn't a chat model here yet.
+
+[[models]]
+name = "deepseek-flash"
+provider = "openrouter"
+id = "deepseek/deepseek-v4-flash"
+price = "$0.09 in / $0.18 out per million tokens (DeepInfra, Dec 2026)"
+use_for = "plain chat and quick general questions that don't touch the grocery list or any other saved thing"
+# US-hosted providers only (DeepInfra, Azure), and never fall back to others.
+# require_parameters: only use a provider that supports tool calls.
+openrouter_provider = { only = ["deepinfra", "azure"], allow_fallbacks = false, require_parameters = true }
+
+[[models]]
+name = "haiku"
+provider = "anthropic"
+id = "claude-haiku-5-5"
+price = "$0.10 in / $0.50 out per million tokens"
+use_for = "quick, clear jobs with one obvious way to do them: adding, removing or reading list items, and short yes-or-no follow-ups"
+
+[[models]]
+name = "sonnet"
+provider = "anthropic"
+id = "claude-sonnet-5-5"
+price = "$2 in / $10 out per million tokens"
+use_for = "everyday jobs that need some judgment or a few steps: planning a few dinners, turning a recipe into list items, writing a short note, or an unclear request that needs a good follow-up question"
+
+[[models]]
+name = "opus"
+provider = "anthropic"
+id = "claude-opus-5-5"
+price = "$4 in / $20 out per million tokens"
+use_for = "hard or high-stakes jobs: long multi-step plans, money, health, safety or legal matters, coordinating several people's schedules, tricky reasoning, or a long message with many parts"
