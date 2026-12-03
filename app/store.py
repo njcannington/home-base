@@ -1,6 +1,6 @@
 """Everything saved: users, login sessions, threads (conversations), their
-messages, tool calls waiting on approval, the routing log, and the grocery
-list.
+messages, tool calls waiting on approval, the routing log, the grocery
+list, the pantry, the weekly dinner plan and votes, and a day's Kroger sales.
 
 SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
 file goes through Store, so moving to Postgres later means rewriting this
@@ -79,7 +79,46 @@ CREATE TABLE IF NOT EXISTS grocery_items (
     quantity TEXT NOT NULL,
     section TEXT NOT NULL,
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    position INTEGER NOT NULL
+    position INTEGER NOT NULL,
+    meal TEXT,                   -- the chosen dinners it's for, if any
+    pickup TEXT                  -- the Kroger pickup day it's for, if any
+);
+-- What's already at home, so the meal plan doesn't buy it again.
+CREATE TABLE IF NOT EXISTS pantry_items (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL
+);
+-- One plan per week (week = that Monday's date). status: voting | chosen
+CREATE TABLE IF NOT EXISTS meal_plans (
+    id INTEGER PRIMARY KEY,
+    week TEXT NOT NULL UNIQUE,
+    status TEXT NOT NULL,
+    proposed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    chosen_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meal_options (
+    id INTEGER PRIMARY KEY,
+    plan_id INTEGER NOT NULL REFERENCES meal_plans(id) ON DELETE CASCADE,
+    number INTEGER NOT NULL,     -- what people vote with: 1, 2, 3...
+    name TEXT NOT NULL,
+    sale_items TEXT NOT NULL,    -- JSON list of the sale items it uses
+    ingredients TEXT NOT NULL,   -- JSON list of {name, quantity, section}
+    day TEXT,                    -- set when chosen
+    pickup TEXT
+);
+CREATE TABLE IF NOT EXISTS meal_votes (
+    option_id INTEGER NOT NULL REFERENCES meal_options(id) ON DELETE CASCADE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (option_id, user_id)
+);
+-- A day's Kroger sales, so every chat that day doesn't search again.
+CREATE TABLE IF NOT EXISTS kroger_sales (
+    day TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    items TEXT NOT NULL,         -- JSON, as kroger.sales returns them
+    PRIMARY KEY (day, location_id)
 );
 """
 
@@ -109,6 +148,10 @@ class Store:
             columns = [r["name"] for r in db.execute("PRAGMA table_info(users)")]
             if "role" not in columns:  # databases made before roles existed
                 db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'kid'")
+            columns = [r["name"] for r in db.execute("PRAGMA table_info(grocery_items)")]
+            for column in ("meal", "pickup"):  # databases made before the meal plan
+                if column not in columns:
+                    db.execute(f"ALTER TABLE grocery_items ADD COLUMN {column} TEXT")
 
     def _db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -334,15 +377,139 @@ class Store:
             return db.execute("DELETE FROM grocery_items WHERE name = ?", (name,)).rowcount > 0
 
     def list_groceries(self):
+        """Every item in the order added. `meal` and `pickup` are only there
+        for items the dinner plan added."""
         with self._db() as db:
             rows = db.execute(
-                "SELECT name, quantity, section FROM grocery_items ORDER BY position"
+                "SELECT name, quantity, section, meal, pickup FROM grocery_items ORDER BY position"
             )
-            return [dict(r) for r in rows]
+            return [{k: v for k, v in dict(r).items() if v is not None} for r in rows]
+
+    def add_meal_ingredient(self, name, quantity, section, meal, pickup, user_id, day_order):
+        """Add an ingredient for a chosen dinner. If it's already on the list
+        (same name, any case), add the quantities together in words
+        ("1 lb + 2 lb"), note both dinners, and keep the earlier pickup
+        (`day_order` ranks days)."""
+        with self._db() as db:
+            row = db.execute("SELECT * FROM grocery_items WHERE name = ?", (name,)).fetchone()
+            if not row:
+                db.execute(
+                    "INSERT INTO grocery_items (name, quantity, section, added_by, position, meal, "
+                    "pickup) VALUES (?, ?, ?, ?, "
+                    "(SELECT COALESCE(MAX(position), 0) + 1 FROM grocery_items), ?, ?)",
+                    (name, quantity, section, user_id, meal, pickup),
+                )
+                return
+            meals = [m for m in (row["meal"] or "").split("; ") if m]
+            if meal not in meals:
+                meals.append(meal)
+            quantity = f"{row['quantity']} + {quantity}"
+            pickups = [p for p in (row["pickup"], pickup) if p]
+            earliest = min(pickups, key=day_order.index) if pickups else None
+            db.execute(
+                "UPDATE grocery_items SET quantity = ?, meal = ?, pickup = ? WHERE name = ?",
+                (quantity, "; ".join(meals), earliest, name),
+            )
 
     def clear_groceries(self):
         with self._db() as db:
             db.execute("DELETE FROM grocery_items")
+
+
+    # --- pantry (what's already at home) -------------------------------------------
+
+    def add_pantry(self, name, user_id):
+        """Returns True if it was already there."""
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT OR IGNORE INTO pantry_items (name, added_by, created_at) VALUES (?, ?, ?)",
+                (name, user_id, time.time()),
+            )
+            return cur.rowcount == 0
+
+    def remove_pantry(self, name):
+        with self._db() as db:
+            return db.execute("DELETE FROM pantry_items WHERE name = ?", (name,)).rowcount > 0
+
+    def list_pantry(self):
+        with self._db() as db:
+            return [r["name"] for r in db.execute("SELECT name FROM pantry_items ORDER BY name")]
+
+    # --- weekly dinner plan ------------------------------------------------------
+
+    def new_meal_plan(self, week, dinners, user_id):
+        """Open a vote on `dinners` ([{name, sale_items, ingredients}]) for the
+        week starting `week`. Replaces a vote still open that week, votes and
+        all; refuses once that week's dinners are chosen."""
+        with self._db() as db:
+            old = db.execute("SELECT * FROM meal_plans WHERE week = ?", (week,)).fetchone()
+            if old and old["status"] == "chosen":
+                raise ValueError("this week's dinners are already chosen")
+            if old:
+                db.execute("DELETE FROM meal_plans WHERE id = ?", (old["id"],))
+            plan_id = db.execute(
+                "INSERT INTO meal_plans (week, status, proposed_by, created_at) "
+                "VALUES (?, 'voting', ?, ?)", (week, user_id, time.time())).lastrowid
+            for number, dinner in enumerate(dinners, 1):
+                db.execute(
+                    "INSERT INTO meal_options (plan_id, number, name, sale_items, ingredients) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (plan_id, number, dinner["name"], json.dumps(dinner.get("sale_items", [])),
+                     json.dumps(dinner["ingredients"])),
+                )
+            return plan_id
+
+    def meal_plan(self, week):
+        """The week's plan with its options (and who voted for each), or None."""
+        with self._db() as db:
+            plan = db.execute("SELECT * FROM meal_plans WHERE week = ?", (week,)).fetchone()
+            if not plan:
+                return None
+            options = []
+            for row in db.execute(
+                    "SELECT * FROM meal_options WHERE plan_id = ? ORDER BY number", (plan["id"],)):
+                option = dict(row)
+                option["sale_items"] = json.loads(option["sale_items"])
+                option["ingredients"] = json.loads(option["ingredients"])
+                option["votes"] = [v["name"] for v in db.execute(
+                    "SELECT users.name FROM meal_votes JOIN users ON users.id = meal_votes.user_id "
+                    "WHERE option_id = ? ORDER BY users.name", (row["id"],))]
+                options.append(option)
+        return {"id": plan["id"], "week": plan["week"], "status": plan["status"],
+                "options": options}
+
+    def set_votes(self, plan_id, user_id, option_ids):
+        """Replace this person's votes on the plan with `option_ids`."""
+        with self._db() as db:
+            db.execute(
+                "DELETE FROM meal_votes WHERE user_id = ? AND option_id IN "
+                "(SELECT id FROM meal_options WHERE plan_id = ?)", (user_id, plan_id))
+            for option_id in option_ids:
+                db.execute("INSERT INTO meal_votes (option_id, user_id) VALUES (?, ?)",
+                           (option_id, user_id))
+
+    def choose_meals(self, plan_id, choices, user_id):
+        """Lock in the plan: `choices` is [(option_id, day, pickup)]."""
+        with self._db() as db:
+            for option_id, day, pickup in choices:
+                db.execute("UPDATE meal_options SET day = ?, pickup = ? WHERE id = ?",
+                           (day, pickup, option_id))
+            db.execute("UPDATE meal_plans SET status = 'chosen', chosen_by = ? WHERE id = ?",
+                       (user_id, plan_id))
+
+    # --- Kroger sales, kept for the day ----------------------------------------------
+
+    def cached_sales(self, day, location_id):
+        with self._db() as db:
+            row = db.execute("SELECT items FROM kroger_sales WHERE day = ? AND location_id = ?",
+                             (day, location_id)).fetchone()
+        return json.loads(row["items"]) if row else None
+
+    def save_sales(self, day, location_id, items):
+        with self._db() as db:
+            db.execute("DELETE FROM kroger_sales WHERE day < ?", (day,))
+            db.execute("INSERT OR REPLACE INTO kroger_sales (day, location_id, items) "
+                       "VALUES (?, ?, ?)", (day, location_id, json.dumps(items)))
 
 
 def _call(row):

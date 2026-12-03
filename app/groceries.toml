@@ -1,0 +1,23 @@
+# Meal-plan settings. Restart home-base after changing this file.
+#
+# Your Kroger store isn't here: it's KROGER_LOCATION_ID in .env, next to the
+# Kroger keys (see docs/setup.md).
+
+# What to check for sales each week. Kroger has no weekly-ad call, so Home
+# Base searches each of these at your store and keeps whatever is marked
+# down. Each one is one call (Kroger allows 10,000 a day), and results are
+# kept for the day. Add or drop items to match what your family cooks.
+sale_terms = [
+    "chicken breast", "chicken thighs", "whole chicken", "ground beef",
+    "ground turkey", "pork chops", "pork tenderloin", "steak", "sausage",
+    "bacon", "salmon", "shrimp", "tilapia",
+    "broccoli", "bell peppers", "potatoes", "sweet potatoes", "green beans",
+    "salad mix", "avocados", "pasta", "rice", "tortillas", "shredded cheese",
+]
+
+# Kroger pickups, and which dinners each one covers. Home Base fills the
+# list for each pickup; you place each order yourself. Add a line like
+# wednesday = ["wednesday", "thursday"] to split the week three ways.
+[pickups]
+monday = ["monday", "tuesday", "wednesday", "thursday"]
+friday = ["friday", "saturday", "sunday"]

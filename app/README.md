@@ -27,6 +27,11 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `prompts/prompt.md`: who the agent is.
 - `skills/*.md`: one playbook per kind of request; all are added to the prompt.
 - `users.py`: add family members from the command line.
+- `kroger.py`: reads prices and sales at your Kroger store through Kroger's
+  developer API; `python -m app.kroger stores <ZIP>` finds your store id.
+- `meals.py`: the weekly dinner plan (which week, which pickup covers which
+  day, what's already in the pantry) and the dinner-vote text for the morning
+  messages that come later; settings in `groceries.toml`.
 - `../web/`: the chat page (plain HTML, CSS and JavaScript, no build step).
 
 ## Run it
@@ -147,6 +152,9 @@ service reads it, and so does `python3 -m app.server` run by hand.
   `0.0.0.0:8000`)
 - `HOME_BASE_DB`: the SQLite file (default `data/home-base.db`, not committed)
 - `HOME_BASE_SECURE_COOKIE=1`: once it's served over https
+- `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET`, `KROGER_LOCATION_ID`: Kroger
+  prices and sales for the dinner plan (see `docs/setup.md`)
+- `HOME_BASE_GROCERIES_FILE`: a different `groceries.toml`
 
 ## Adding things
 

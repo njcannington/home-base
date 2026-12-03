@@ -83,7 +83,45 @@ Then, in `.env`:
 
 and `systemctl --user restart home-base`.
 
-## 5. Click through a chat
+## 5. Kroger, for the dinner plan (optional)
+
+Home Base reads Kroger's prices and sales at your store to suggest dinners
+around what's marked down. It only reads products: it can't see your Kroger
+account, touch your cart or order anything. Skip this and everything else
+still works.
+
+1. Make a free developer account at developer.kroger.com and sign in.
+2. Register an app. Any name works ("Home Base"). If it asks for a
+   redirect URL, `http://localhost:8000` is fine (nothing uses it yet); if
+   it asks which APIs, pick Products and Locations. Read and accept Kroger's
+   terms there yourself.
+3. Kroger shows a client id and a client secret. Add them to `.env`. If
+   your `.env` was made before this step, add these lines yourself (the
+   setup script keeps your existing `.env`):
+
+       KROGER_CLIENT_ID=your-client-id
+       KROGER_CLIENT_SECRET=your-client-secret
+       KROGER_LOCATION_ID=
+
+4. Find your store's id and put it after `KROGER_LOCATION_ID=`:
+
+       .venv/bin/python -m app.kroger stores 31324     # your ZIP code
+
+   Each line starts with the store id, then the name and address. Pick the
+   one you pick up from.
+
+5. Check it works, then restart:
+
+       .venv/bin/python -m app.kroger sales            # this week's markdowns
+       .venv/bin/python -m app.kroger price "salmon"
+       systemctl --user restart home-base
+
+What gets checked for sales, and which pickup covers which dinners, is in
+`app/groceries.toml`: by default a Monday pickup covers Monday to Thursday
+dinners and a Friday pickup covers the weekend. Add a `wednesday` line to
+split the week three ways.
+
+## 6. Click through a chat
 
 Try these, in order, and check each reply makes sense:
 
@@ -95,6 +133,12 @@ Try these, in order, and check each reply makes sense:
    Sonnet or bigger)
 5. "clear the list" (should show Approve / Decline)
 6. Sign in as a kid and ask to clear the list; it should wait for a parent.
+7. With Kroger set up: "what's on sale at Kroger?", then "plan this week's
+   dinners around the sales". Vote by number ("1, 3 and 4"), sign in as
+   someone else and vote, then as a parent say "lock in 1, 3 and 4" and
+   "what's on the list?". The list should hold only those dinners'
+   ingredients, grouped by pickup. Say "we have rice and olive oil" before
+   locking in, and they should be left off.
 
 Then see which model answered each one:
 
