@@ -1,5 +1,6 @@
 """Everything saved: users, login sessions, threads (conversations), their
-messages, tool calls waiting on approval, and the grocery list.
+messages, tool calls waiting on approval, the routing log, and the grocery
+list.
 
 SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
 file goes through Store, so moving to Postgres later means rewriting this
@@ -58,6 +59,19 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     result TEXT,
     is_error INTEGER NOT NULL DEFAULT 0,
     decided_by INTEGER REFERENCES users(id),
+    created_at REAL NOT NULL
+);
+-- One row per routing pick, plus one per move up a tier (see router.py).
+-- source: rule | router | fallback | resume | escalation
+CREATE TABLE IF NOT EXISTS routing_log (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    message TEXT NOT NULL,       -- start of the message that was routed ('' when not a new message)
+    tier TEXT NOT NULL,          -- small | medium | large
+    model TEXT NOT NULL,
+    source TEXT NOT NULL,
+    reason TEXT NOT NULL,
     created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS grocery_items (
@@ -257,6 +271,44 @@ class Store:
                 "SELECT * FROM tool_calls WHERE message_id = ? ORDER BY id", (message_id,)
             )
             return [_call(r) for r in rows]
+
+    # --- routing log -------------------------------------------------------------
+
+    def add_route(self, thread_id, user_id, message, tier, model, source, reason):
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO routing_log (thread_id, user_id, message, tier, model, source, "
+                "reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (thread_id, user_id, message[:200], tier, model, source, reason, time.time()),
+            )
+
+    def last_route_tier(self, thread_id):
+        """The tier this thread's latest turn ended up on, or None."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT tier FROM routing_log WHERE thread_id = ? ORDER BY id DESC LIMIT 1",
+                (thread_id,),
+            ).fetchone()
+        return row["tier"] if row else None
+
+    def routes(self, limit=50, escalated_only=False):
+        """Recent routing rows, newest first, with who sent the message. With
+        escalated_only, just the turns that had to move up a tier: each move
+        plus the pick it moved up from."""
+        where = ""
+        if escalated_only:
+            where = ("WHERE routing_log.source = 'escalation' OR routing_log.id IN ("
+                     "SELECT MAX(p.id) FROM routing_log p JOIN routing_log e "
+                     "ON e.thread_id = p.thread_id AND e.id > p.id "
+                     "WHERE e.source = 'escalation' AND p.source != 'escalation' GROUP BY e.id)")
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT routing_log.*, users.name AS user_name FROM routing_log "
+                f"LEFT JOIN users ON users.id = routing_log.user_id {where} "
+                "ORDER BY routing_log.id DESC LIMIT ?",
+                (limit,),
+            )
+            return [dict(r) for r in rows]
 
     # --- grocery list (shared by the family) -----------------------------------
 

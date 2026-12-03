@@ -10,7 +10,10 @@ waits for an Approve tap. Its first skill is the grocery list.
   `POST /api/chat`, which streams the reply.
 - `agent.py`: the loop (model, run tools, repeat), hand-written. Pauses a
   turn when a tool needs a yes and resumes it on approval.
-- `model.py`: the one file that knows the provider, model, key and fallback.
+- `model.py`: the one file that knows the provider, models, key and fallback.
+- `router.py`: picks which model answers each turn (see "How a message is
+  routed"); its prompt is `prompts/router.md`.
+- `routes.py`: shows the routing log.
 - `guards.py`: each tool tagged `read`, `safe` or `needs_approval`; call
   limits; the input screen.
 - `store.py`: SQLite: users, login sessions, threads, messages, tool calls
@@ -60,6 +63,45 @@ what it would do, and the kid sees it as waiting. Approving runs it as the
 kid and the reply lands in the kid's conversation. Parents don't see the
 rest of a kid's chat.
 
+## How a message is routed
+
+Each new message is routed once, and the whole turn (tool calls included)
+runs on that model:
+
+1. Rules first. Obvious small jobs ("add milk", "take eggs off the list",
+   "what's on the list", "thanks") go straight to the small model with no
+   router call.
+2. Anything else goes to the router, Claude Haiku 5.5, which reads the
+   message plus the last few lines of the conversation and picks small,
+   medium or large. If the router fails or times out, the turn uses medium.
+
+| Tier   | Model             | Price per million tokens (in / out) |
+|--------|-------------------|-------------------------------------|
+| small  | Claude Haiku 5.5  | $0.10 / $0.50                       |
+| medium | Claude Sonnet 5.5 | $2 / $10                            |
+| large  | Claude Opus 5.5   | $4 / $20                            |
+
+After each reply, a check looks for a reply that isn't usable: a refusal,
+a reply cut off at the length limit, a call to a tool that doesn't exist or
+with bad inputs, an empty answer, or saying something was added or removed
+when no tool ran. If one shows, that reply is thrown away before anything
+is saved or run, the page drops its text, and the same step is asked again
+one tier up (at most small to medium to large). Haiku has no server-side
+fallback on a refusal, so this is also how a Haiku refusal gets retried.
+
+A turn that resumes after an approval stays on the model it was on.
+Routing only picks the model: every tool call goes through `guards.py`
+the same way, so a turn on Haiku still waits for Approve where it should.
+
+Every pick and every move up is saved in the database. To read it:
+
+    python3 -m app.routes               # the latest 30 picks
+    python3 -m app.routes --escalated   # only turns that had to move up
+
+A turn that keeps moving up from small, or a pick that should have gone
+bigger, is a misroute: adjust `prompts/router.md` or the rules in
+`router.py`.
+
 ## Sign-in
 
 Each family member has a name, a password (scrypt-hashed) and a role,
@@ -72,8 +114,13 @@ or change a role.
 
 ## Settings
 
-- `HOME_BASE_MODEL`: model to use (default `claude-opus-5-5`)
-- `HOME_BASE_EFFORT`: `low` (default) up to `max`; higher thinks harder and costs more
+- `HOME_BASE_ROUTING=off`: skip routing and run every turn on the large model
+- `HOME_BASE_MODEL_SMALL`, `HOME_BASE_MODEL_MEDIUM`, `HOME_BASE_MODEL_LARGE`:
+  the model for each tier (defaults above; `HOME_BASE_MODEL` still sets
+  the large one)
+- `HOME_BASE_ROUTER_MODEL`: the router (default `claude-haiku-5-5`)
+- `HOME_BASE_EFFORT`: `low` (default) up to `max`, for every tier; higher
+  thinks harder and costs more
 - `HOME_BASE_DB`: the SQLite file (default `data/home-base.db`, not committed)
 - `HOME_BASE_SECURE_COOKIE=1`: once it's served over https
 
@@ -83,4 +130,5 @@ or change a role.
 - New tool: add a file to `tools/` and tag it in `guards.py`. Untagged
   tools need approval, and a test fails until you tag it.
 - Different model or provider: change `model.py`.
+- New skill that needs a bigger model: say so in `prompts/router.md`.
 - Postgres later: rewrite `store.py`; nothing else touches the database.
