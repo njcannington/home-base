@@ -22,11 +22,19 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `guards.py`: each tool tagged `read`, `safe` or `needs_approval`; call
   limits; the input screen.
 - `store.py`: SQLite: users, login sessions, threads, messages, tool calls
-  waiting on approval, the grocery list.
+  waiting on approval, the grocery list, devices that get notifications,
+  and check-ins.
 - `tools/`: one file per tool (the function plus its description and schema).
 - `prompts/prompt.md`: who the agent is.
 - `skills/*.md`: one playbook per kind of request; all are added to the prompt.
 - `users.py`: add family members from the command line.
+- `scheduler.py`: check-ins, the messages Sidney sends someone first on a
+  schedule (a morning brief, a homework nudge). Runs inside the server;
+  `python -m app.scheduler` lists, adds, pauses and test-sends them. The
+  check-in's instructions to Sidney are `prompts/check_in.md`.
+- `push.py`: notifications to the Home Base app on phones, iPads and
+  watches through Apple's push service; `python -m app.push status` and
+  `python -m app.push test Nic "hi"`.
 - `kroger.py`: reads prices and sales at your Kroger store through Kroger's
   developer API; `python -m app.kroger stores <ZIP>` finds your store id.
 - `meals.py`: the weekly dinner plan (which week, which pickup covers which
@@ -58,7 +66,7 @@ an approval.
 
 Tests run offline with a stand-in model, no key needed:
 
-    python3 -m unittest tests.test_app tests.test_router
+    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_push
 
 The markdown renderer has its own tests (Node 18 or newer):
 
@@ -161,6 +169,10 @@ service reads it, and so does `python3 -m app.server` run by hand.
 - `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET`, `KROGER_LOCATION_ID`: Kroger
   prices and sales for the dinner plan (see `docs/setup.md`)
 - `HOME_BASE_GROCERIES_FILE`: a different `groceries.toml`
+- `APNS_KEY_FILE`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`: Apple
+  push notifications for the app (see `docs/setup.md`)
+- `HOME_BASE_TZ`: home time for check-ins (default `America/New_York`)
+- `HOME_BASE_SCHEDULER=off`: no check-ins go out
 
 ## Adding things
 

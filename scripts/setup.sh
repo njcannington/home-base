@@ -75,7 +75,7 @@ has_key() { grep -Eq "^(ANTHROPIC|OPENROUTER)_API_KEY=[^[:space:]]+" .env; }
 
 # Quick check that the app imports and the tests pass (no keys or network).
 say "Running the offline tests"
-.venv/bin/python -m unittest tests.test_app tests.test_router tests.test_meals 2>&1 | tail -n 3
+.venv/bin/python -m unittest tests.test_app tests.test_router tests.test_meals tests.test_push 2>&1 | tail -n 3
 
 # --- 4. Service --------------------------------------------------------------
 

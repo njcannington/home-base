@@ -121,7 +121,100 @@ What gets checked for sales, and which pickup covers which dinners, is in
 dinners and a Friday pickup covers the weekend. Add a `wednesday` line to
 split the week three ways.
 
-## 6. Click through a chat
+## 6. Apple push notifications, for the app (optional)
+
+This is what lets Sidney message each of you first: a morning brief, a
+homework nudge, a parent's "Hudson asked to clear the list" with Approve
+and Decline on the notification. It needs the Home Base app on your
+phones, iPads and watch (`ios/README.md`, which comes with the app). Skip it and the web chat works
+as before.
+
+### Make the push key (once, at developer.apple.com)
+
+1. Sign in at developer.apple.com, then Account > Certificates, IDs &
+   Profiles > Keys, and press +.
+2. Name it "Home Base push", tick **Apple Push Notifications service
+   (APNs)**, and if it asks, choose **Sandbox & Production**. Continue,
+   then Register.
+3. Download the `.p8` file. Apple lets you download it only once, so keep
+   a copy somewhere safe (a password manager is good). Note the **Key ID**
+   on that page.
+4. Your **Team ID** is under Account > Membership details.
+
+One key works for every app on your account, so you'll never need another.
+
+### Put it on the mini PC
+
+Copy the `.p8` file into the repo's `data/` folder on the mini PC (it's
+never committed), e.g. from your Mac:
+
+    scp ~/Downloads/AuthKey_ABC123DEFG.p8 <mini-pc-name>:code/home-base/data/
+
+Then on the mini PC:
+
+    chmod 600 data/AuthKey_*.p8
+    nano .env
+
+and fill in (add the lines if your `.env` is older than this step):
+
+    APNS_KEY_FILE=data/AuthKey_ABC123DEFG.p8
+    APNS_KEY_ID=ABC123DEFG
+    APNS_TEAM_ID=XYZ987TEAM
+    APNS_BUNDLE_ID=com.cannington.homebase
+
+`APNS_BUNDLE_ID` is the app's bundle id, the same one as in
+`ios/project.yml` (the watch app's id starts with it). Then:
+
+    ./scripts/setup.sh                       # picks up the new packages
+    .venv/bin/python -m app.push status      # "Push is set up." and who has devices
+
+Once someone has signed in on the app and allowed notifications, they're
+listed with their devices, and you can try it:
+
+    .venv/bin/python -m app.push test Nic "Hi from Sidney"
+
+### The app has to reach the server over https
+
+The app only talks https, so use Tailscale's https address (see "HTTPS"
+above): `sudo tailscale serve --bg 8000`, then sign in on the app with
+the `https://<mini-pc-name>.<your-tailnet>.ts.net` address that
+`tailscale serve status` shows. Every phone and iPad needs Tailscale
+installed and on, signed in to your tailnet.
+
+Notifications themselves come from Apple, so they arrive anywhere, even
+with Tailscale off. Only opening a chat or tapping Approve needs Tailscale.
+Apple Watch can't run Tailscale: the watch gets notifications anywhere,
+but to open a chat from the watch it needs the server reachable without
+Tailscale. More on that in `ios/README.md`.
+
+## 7. Check-ins (Sidney messages you first)
+
+Each person can have check-ins: a message Sidney writes at a set time on
+set days, sent as a notification that opens a new chat. Anyone can set
+their own by asking Sidney ("send me a morning brief every weekday at 7",
+"what check-ins do I have?", "stop the homework one"). For someone else,
+use the mini PC:
+
+    .venv/bin/python -m app.scheduler add Nic "Morning brief" 7:00 weekdays
+    .venv/bin/python -m app.scheduler add Hudson "Homework nudge" 4pm mon-thu "Ask what's due tomorrow and offer to help"
+    .venv/bin/python -m app.scheduler list
+    .venv/bin/python -m app.scheduler run 1      # send it right now, to try it
+    .venv/bin/python -m app.scheduler off 1      # pause (on 1 to resume)
+    .venv/bin/python -m app.scheduler remove 1
+
+Leave out the last part and it's a plain morning brief. Times are home
+time (`HOME_BASE_TZ`, Eastern by default). If the mini PC was off at 7:00,
+a 7:00 check-in still goes out when it's back up, until 9:00; after that it
+waits for the next day.
+
+During a check-in Sidney only looks things up (the dinner vote, the
+grocery list); it can't add, remove or order anything, since nobody's
+there to ask. It offers instead, and you can reply. Without push set up,
+check-ins still happen; they just show up as new chats with no
+notification. Right now Sidney knows the grocery list and the dinner plan;
+calendar and homework come with those skills.
+
+## 8. Click through a chat
 
 Try these, in order, and check each reply makes sense:
 
@@ -144,6 +237,9 @@ Then see which model answered each one:
 
     .venv/bin/python -m app.routes
     .venv/bin/python -m app.routes --escalated   # turns that had to move up
+
+8. "send me a check-in every day at 7 with what's for dinner", then
+   `.venv/bin/python -m app.scheduler list` and `run` its number.
 
 ## Day to day
 

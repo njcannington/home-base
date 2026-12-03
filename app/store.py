@@ -1,6 +1,8 @@
 """Everything saved: users, login sessions, threads (conversations), their
 messages, tool calls waiting on approval, the routing log, the grocery
-list, the pantry, the weekly dinner plan and votes, and a day's Kroger sales.
+list, the pantry, the weekly dinner plan and votes, a day's Kroger sales,
+the phones, iPads and watches that get Sidney's notifications, and the
+check-ins Sidney sends on a schedule.
 
 SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
 file goes through Store, so moving to Postgres later means rewriting this
@@ -44,6 +46,7 @@ CREATE TABLE IF NOT EXISTS messages (
     thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
     role TEXT NOT NULL,          -- user | assistant
     content TEXT NOT NULL,       -- JSON, exactly what goes to the model
+    hidden INTEGER NOT NULL DEFAULT 0,  -- 1: sent to the model, not shown (a check-in's instructions)
     created_at REAL NOT NULL
 );
 -- One row per tool the model asked for. status: done | pending | approved | declined
@@ -113,6 +116,31 @@ CREATE TABLE IF NOT EXISTS meal_votes (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     PRIMARY KEY (option_id, user_id)
 );
+-- Phones, iPads and watches signed in to the app, so Sidney can send them
+-- notifications. Tied to the sign-in: signing out (or the sign-in running
+-- out) stops that device's notifications.
+CREATE TABLE IF NOT EXISTS devices (
+    token TEXT PRIMARY KEY,      -- the Apple push token, as hex
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_hash TEXT NOT NULL REFERENCES sessions(token_hash) ON DELETE CASCADE,
+    platform TEXT NOT NULL,      -- iphone | ipad | watch
+    topic TEXT NOT NULL,         -- the app's bundle id (the watch app has its own)
+    sandbox INTEGER NOT NULL,    -- 1: built from Xcode, so Apple's test push server
+    updated_at REAL NOT NULL
+);
+-- Messages Sidney sends someone first, on a schedule (see scheduler.py).
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,          -- what it's called: "Morning brief"
+    at TEXT NOT NULL,            -- HH:MM, home time (HOME_BASE_TZ)
+    days TEXT NOT NULL,          -- mon,tue,wed,thu,fri
+    prompt TEXT NOT NULL,        -- what Sidney is asked to write
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_on TEXT,            -- YYYY-MM-DD it last went out, so it's once a day
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL
+);
 -- A day's Kroger sales, so every chat that day doesn't search again.
 CREATE TABLE IF NOT EXISTS kroger_sales (
     day TEXT NOT NULL,
@@ -152,6 +180,9 @@ class Store:
             for column in ("meal", "pickup"):  # databases made before the meal plan
                 if column not in columns:
                     db.execute(f"ALTER TABLE grocery_items ADD COLUMN {column} TEXT")
+            columns = [r["name"] for r in db.execute("PRAGMA table_info(messages)")]
+            if "hidden" not in columns:  # databases made before check-ins
+                db.execute("ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
 
     def _db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -213,8 +244,108 @@ class Store:
         return dict(row) if row else None
 
     def end_session(self, token):
+        """Sign out. The devices signed in with this session stop getting
+        notifications too (the foreign key removes them)."""
         with self._db() as db:
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (_token_hash(token),))
+
+    def parents(self):
+        with self._db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT id, name, role FROM users WHERE role = 'parent' ORDER BY name")]
+
+    # --- devices that get notifications ---------------------------------------------
+
+    def save_device(self, token, session_token, platform, topic, sandbox):
+        """Remember a device's push token for whoever is signed in with
+        `session_token`. A token already saved moves to this sign-in (a
+        shared iPad that someone else signed in to). Returns False if the
+        session isn't valid."""
+        user = self.user_for_session(session_token)
+        if not user:
+            return False
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO devices (token, user_id, session_hash, platform, topic, sandbox, "
+                "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(token) DO UPDATE SET "
+                "user_id = excluded.user_id, session_hash = excluded.session_hash, "
+                "platform = excluded.platform, topic = excluded.topic, "
+                "sandbox = excluded.sandbox, updated_at = excluded.updated_at",
+                (token, user["id"], _token_hash(session_token), platform, topic, int(sandbox),
+                 time.time()),
+            )
+        return True
+
+    def remove_device(self, token, user_id=None):
+        """Forget a device. With user_id, only if it's that user's."""
+        sql, args = "DELETE FROM devices WHERE token = ?", [token]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            args.append(user_id)
+        with self._db() as db:
+            return db.execute(sql, args).rowcount > 0
+
+    def devices_for(self, user_id):
+        """The user's devices whose sign-in is still good."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT devices.* FROM devices JOIN sessions ON sessions.token_hash = "
+                "devices.session_hash WHERE devices.user_id = ? AND sessions.expires_at > ? "
+                "ORDER BY devices.updated_at", (user_id, time.time()))
+            return [{**dict(r), "sandbox": bool(r["sandbox"])} for r in rows]
+
+    # --- scheduled check-ins -------------------------------------------------------
+
+    def add_schedule(self, user_id, name, at, days, prompt, created_by=None):
+        with self._db() as db:
+            return db.execute(
+                "INSERT INTO schedules (user_id, name, at, days, prompt, created_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (user_id, name, at, days, prompt, created_by, time.time()),
+            ).lastrowid
+
+    def schedules(self, user_id=None, enabled_only=False):
+        """Check-ins with whose they are, by person then time."""
+        where, args = [], []
+        if user_id is not None:
+            where.append("schedules.user_id = ?")
+            args.append(user_id)
+        if enabled_only:
+            where.append("schedules.enabled = 1")
+        sql = ("SELECT schedules.*, users.name AS user_name FROM schedules "
+               "JOIN users ON users.id = schedules.user_id")
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        with self._db() as db:
+            rows = db.execute(sql + " ORDER BY users.name, schedules.at, schedules.id", args)
+            return [{**dict(r), "enabled": bool(r["enabled"])} for r in rows]
+
+    def get_schedule(self, schedule_id):
+        with self._db() as db:
+            row = db.execute("SELECT * FROM schedules WHERE id = ?", (schedule_id,)).fetchone()
+        return {**dict(row), "enabled": bool(row["enabled"])} if row else None
+
+    def remove_schedule(self, schedule_id, user_id=None):
+        sql, args = "DELETE FROM schedules WHERE id = ?", [schedule_id]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            args.append(user_id)
+        with self._db() as db:
+            return db.execute(sql, args).rowcount > 0
+
+    def set_schedule_enabled(self, schedule_id, enabled):
+        with self._db() as db:
+            return db.execute("UPDATE schedules SET enabled = ? WHERE id = ?",
+                              (int(enabled), schedule_id)).rowcount > 0
+
+    def claim_schedule_run(self, schedule_id, day):
+        """Mark a check-in as sent for `day` (YYYY-MM-DD). Returns False if
+        it already was, so the same check-in never goes out twice a day."""
+        with self._db() as db:
+            return db.execute(
+                "UPDATE schedules SET last_run_on = ? WHERE id = ? "
+                "AND (last_run_on IS NULL OR last_run_on != ?)",
+                (day, schedule_id, day)).rowcount > 0
 
     # --- threads and messages ---------------------------------------------------
 
@@ -245,12 +376,13 @@ class Store:
             )
             return [dict(r) for r in rows]
 
-    def add_message(self, thread_id, role, content):
+    def add_message(self, thread_id, role, content, hidden=False):
         now = time.time()
         with self._db() as db:
             cur = db.execute(
-                "INSERT INTO messages (thread_id, role, content, created_at) VALUES (?, ?, ?, ?)",
-                (thread_id, role, json.dumps(content), now),
+                "INSERT INTO messages (thread_id, role, content, hidden, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (thread_id, role, json.dumps(content), int(hidden), now),
             )
             db.execute("UPDATE threads SET updated_at = ? WHERE id = ?", (now, thread_id))
             return cur.lastrowid
@@ -261,6 +393,14 @@ class Store:
             rows = db.execute(
                 "SELECT role, content FROM messages WHERE thread_id = ? ORDER BY id", (thread_id,)
             )
+            return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
+
+    def shown_messages(self, thread_id):
+        """The conversation as the person sees it: without hidden messages."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT role, content FROM messages WHERE thread_id = ? AND hidden = 0 "
+                "ORDER BY id", (thread_id,))
             return [{"role": r["role"], "content": json.loads(r["content"])} for r in rows]
 
     # --- tool calls -------------------------------------------------------------

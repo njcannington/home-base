@@ -1,6 +1,7 @@
 anthropic>=2.15
 openai>=1.40              # OpenRouter speaks the OpenAI API
-httpx>=0.27               # Kroger API (already installed with anthropic)
+httpx[http2]>=0.27        # Kroger API, and Apple push (which needs HTTP/2)
+pyjwt[crypto]>=2.8        # signs requests to Apple's push service
 starlette>=0.40
 uvicorn>=0.30
 tomli>=2.0; python_version < "3.11"   # models.toml on Ubuntu 22.04's Python 3.10

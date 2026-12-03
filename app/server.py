@@ -6,11 +6,21 @@
 POST /api/chat and POST /api/approvals/{id} stream the reply back as
 server-sent events (one JSON object per `data:` line); see agent.py for
 the event shapes.
+
+The web page signs in with a cookie. The phone, iPad and watch app sends
+`"client": "app"` when it signs in, gets the session token back, and sends
+it as `Authorization: Bearer <token>` on every request. Then it registers
+its push token at POST /api/devices so Sidney can notify it (push.py).
+
+The check-in scheduler (scheduler.py) runs inside this process, unless
+HOME_BASE_SCHEDULER=off.
 """
 
 import argparse
 import asyncio
+import contextlib
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -23,17 +33,23 @@ from starlette.staticfiles import StaticFiles
 
 from .agent import Agent, NotAllowed
 from .guards import Rejected, can_decide
+from .push import Notifier, valid_token, valid_topic
 from .router import Router
+from .scheduler import Scheduler
 from .store import SESSION_DAYS, Store
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 COOKIE = "hb_session"
 
 
-def create_app(store=None, model=None, routing=None):
+def create_app(store=None, model=None, routing=None, notifier=None, run_scheduler=False):
+    """`notifier`: a push.Notifier (made from .env when None). With
+    run_scheduler, check-ins go out while the app runs; main() turns it on,
+    tests leave it off and drive the Scheduler themselves."""
     # Settings are read here, not at import, so main() can load .env first.
     # HOME_BASE_SECURE_COOKIE=1 once the app is served over https.
     secure_cookie = os.environ.get("HOME_BASE_SECURE_COOKIE") == "1"
+    bundle_id = os.environ.get("APNS_BUNDLE_ID", "").strip() or None
     if routing is None:
         # HOME_BASE_ROUTING=off runs every turn on the `default` model in models.toml.
         routing = os.environ.get("HOME_BASE_ROUTING", "on") != "off"
@@ -43,9 +59,18 @@ def create_app(store=None, model=None, routing=None):
 
         model = Models()
     agent = Agent(store, model, router=Router(model) if routing else None)
+    notifier = notifier or Notifier.from_env(store)
+    scheduler = Scheduler(store, agent, notifier)
+
+    def session_token(request):
+        """The app's bearer token, or the web page's cookie."""
+        auth = request.headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        return request.cookies.get(COOKIE)
 
     def current_user(request):
-        return store.user_for_session(request.cookies.get(COOKIE))
+        return store.user_for_session(session_token(request))
 
     async def read_json(request):
         # JSON only: a plain cross-site form can't send this content type,
@@ -79,13 +104,16 @@ def create_app(store=None, model=None, routing=None):
             await asyncio.sleep(1)  # slow down guessing
             return JSONResponse({"error": "That name and password don't match."}, status_code=401)
         token = await run_in_threadpool(store.start_session, user["id"])
+        if body.get("client") == "app":
+            # The app keeps the token in the Keychain and sends it as a bearer token.
+            return JSONResponse({**user, "token": token})
         response = JSONResponse(user)
         response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
                             samesite="strict", secure=secure_cookie)
         return response
 
     async def logout(request):
-        token = request.cookies.get(COOKIE)
+        token = session_token(request)
         if token:
             await run_in_threadpool(store.end_session, token)
         response = JSONResponse({"ok": True})
@@ -129,7 +157,19 @@ def create_app(store=None, model=None, routing=None):
         thread_id = body.get("thread_id")
         if thread_id is not None and not isinstance(thread_id, int):
             return JSONResponse({"error": "Bad request."}, status_code=400)
-        return await stream(agent.send(user, thread_id, str(body.get("text", ""))))
+        events = agent.send(user, thread_id, str(body.get("text", "")))
+        return await stream(tell_parents(events, user))
+
+    def tell_parents(events, user):
+        """Pass events through; when a kid's request stops for a yes, notify
+        the parents, with Approve and Decline right on the notification."""
+        for event in events:
+            yield event
+            if event["type"] == "approval" and user["role"] == "kid":
+                ask = f"{user['name']} asked to {event['name'].replace('_', ' ')}."
+                for parent in store.parents():
+                    notifier.notify(parent["id"], ask, title="Needs your OK",
+                                    data={"call_id": event["call_id"]}, category="APPROVAL")
 
     @signed_in
     async def approval(request, user):
@@ -137,9 +177,54 @@ def create_app(store=None, model=None, routing=None):
         if body is None or not isinstance(body.get("approve"), bool):
             return JSONResponse({"error": "Send approve: true or false."}, status_code=400)
         call_id = request.path_params["call_id"]
-        return await stream(agent.decide(user, call_id, body["approve"]))
+        events = agent.decide(user, call_id, body["approve"])
+        return await stream(tell_owner(events, user, call_id))
 
-    return Starlette(routes=[
+    def tell_owner(events, user, call_id):
+        """When a parent decides a kid's request, notify the kid with
+        Sidney's answer once the turn is done."""
+        call = store.get_tool_call(call_id)
+        thread = call and store.get_thread(call["thread_id"])
+        for event in events:
+            yield event
+            if event["type"] == "done" and thread and thread["user_id"] != user["id"]:
+                notifier.notify(thread["user_id"], event["text"] or "Done.",
+                                data={"thread_id": thread["id"]})
+
+    @signed_in
+    async def add_device(request, user):
+        """The app's push token, for whoever is signed in. Signing out (or the
+        sign-in running out) stops notifications to it."""
+        body = await read_json(request)
+        if (body is None or not valid_token(body.get("token"))
+                or body.get("platform") not in ("iphone", "ipad", "watch")
+                or not valid_topic(body.get("topic"), bundle_id)
+                or not isinstance(body.get("sandbox", False), bool)):
+            return JSONResponse({"error": "Send token, platform, topic and sandbox."},
+                                status_code=400)
+        saved = await run_in_threadpool(
+            store.save_device, body["token"].lower(), session_token(request), body["platform"],
+            body["topic"], body.get("sandbox", False))
+        if not saved:
+            return JSONResponse({"error": "Sign in first."}, status_code=401)
+        return JSONResponse({"ok": True})
+
+    @signed_in
+    async def remove_device(request, user):
+        token = request.path_params["token"].lower()
+        await run_in_threadpool(store.remove_device, token, user["id"])
+        return JSONResponse({"ok": True})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        task = asyncio.create_task(scheduler.run_forever()) if run_scheduler else None
+        try:
+            yield
+        finally:
+            if task:
+                task.cancel()
+
+    app = Starlette(lifespan=lifespan, routes=[
         Route("/", index),
         Route("/api/login", login, methods=["POST"]),
         Route("/api/logout", logout, methods=["POST"]),
@@ -149,8 +234,12 @@ def create_app(store=None, model=None, routing=None):
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/approvals", waiting),
         Route("/api/approvals/{call_id:int}", approval, methods=["POST"]),
+        Route("/api/devices", add_device, methods=["POST"]),
+        Route("/api/devices/{token}", remove_device, methods=["DELETE"]),
         Mount("/static", StaticFiles(directory=WEB), name="static"),
     ])
+    app.state.scheduler = scheduler
+    return app
 
 
 async def stream(events):
@@ -190,7 +279,7 @@ def thread_view(store, thread_id, user):
     tool calls, not the raw tool results."""
     calls = {c["tool_use_id"]: c for c in store.tool_calls(thread_id)}
     items = []
-    for message in store.messages(thread_id):
+    for message in store.shown_messages(thread_id):
         content = message["content"]
         if isinstance(content, str):
             content = [{"type": "text", "text": content}]
@@ -216,8 +305,9 @@ def main():
     from . import config
 
     config.load_env()  # keys and settings from the repo's .env, if there is one
+    logging.basicConfig(level=logging.INFO, format="%(name)s: %(message)s")
     try:
-        app = create_app()
+        app = create_app(run_scheduler=os.environ.get("HOME_BASE_SCHEDULER", "on") != "off")
     except config.ConfigError as err:
         raise SystemExit(f"Home Base can't start: {err}")
     uvicorn.run(app, host=args.host, port=args.port)
