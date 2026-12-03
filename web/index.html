@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Home Base</title>
+  <title>Sidney · Home Base</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <section id="login" hidden>
     <form id="login-form">
+      <img class="avatar big" src="/static/sidney-192.png" alt="">
       <h1>Home Base</h1>
       <input name="name" placeholder="Name" autocomplete="username" required>
       <input name="password" type="password" placeholder="Password" autocomplete="current-password" required>
@@ -28,10 +31,10 @@
       <p class="who"><span id="who"></span> · <a href="#" id="logout">Sign out</a></p>
     </aside>
     <main>
-      <header><button id="menu" aria-label="Conversations">☰</button><h2 id="title">New chat</h2></header>
+      <header><button id="menu" aria-label="Conversations">☰</button><img class="avatar" src="/static/sidney-96.png" alt=""><div class="heading"><strong>Sidney</strong><h2 id="title">New chat</h2></div></header>
       <div id="messages"></div>
       <form id="composer">
-        <textarea id="text" rows="1" placeholder="Message Home Base" maxlength="4000"></textarea>
+        <textarea id="text" rows="1" placeholder="Message Sidney" maxlength="4000"></textarea>
         <button type="submit" id="send">Send</button>
       </form>
     </main>

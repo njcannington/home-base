@@ -44,9 +44,25 @@ async function streamPost(path, body, onEvent) {
 
 // The agent writes markdown; markdown.js draws it without ever using
 // innerHTML, so HTML in a reply shows as text instead of running.
+// Each reply sits under Sidney's face and name; returns the bubble itself.
 function reply(text) {
-  const el = add("bubble assistant markdown", "");
+  const row = document.createElement("div");
+  row.className = "from-sidney";
+  const face = document.createElement("img");
+  face.className = "avatar";
+  face.src = "/static/sidney-96.png";
+  face.alt = "";
+  const body = document.createElement("div");
+  const name = document.createElement("div");
+  name.className = "name";
+  name.textContent = "Sidney";
+  const el = document.createElement("div");
+  el.className = "bubble assistant markdown";
+  body.append(name, el);
+  row.append(face, body);
+  $("messages").append(row);
   setReply(el, text);
+  row.scrollIntoView({ block: "end" });
   return el;
 }
 
@@ -108,7 +124,7 @@ function handle(event, state) {
     setReply(state.bubble, state.bubble.dataset.text + event.text);
   } else if (event.type === "retry") {
     // A bigger model is redoing that step; drop what the first one wrote.
-    if (state.bubble) state.bubble.remove();
+    if (state.bubble) state.bubble.closest(".from-sidney").remove();
     state.bubble = null;
   } else if (event.type === "tool") {
     state.bubble = null;
