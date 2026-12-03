@@ -109,7 +109,7 @@ class Base(unittest.TestCase):
 class AgentTest(Base):
     def test_system_prompt_includes_prompt_and_every_skill(self):
         system = agent.build_system_prompt()
-        self.assertIn("You are Home Base", system)
+        self.assertIn("You are Sidney", system)
         for skill in (Path(agent.__file__).parent / "skills").glob("*.md"):
             self.assertIn(skill.read_text().strip(), system)
 
