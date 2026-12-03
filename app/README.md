@@ -33,6 +33,8 @@ waits for an Approve tap. Its first skill is the grocery list.
   day, what's already in the pantry) and the dinner-vote text for the morning
   messages that come later; settings in `groceries.toml`.
 - `../web/`: the chat page (plain HTML, CSS and JavaScript, no build step).
+  `markdown.js` draws the agent's replies as formatted text without ever
+  using `innerHTML`, so HTML in a reply shows as text instead of running.
 
 ## Run it
 
@@ -57,6 +59,10 @@ an approval.
 Tests run offline with a stand-in model, no key needed:
 
     python3 -m unittest tests.test_app tests.test_router
+
+The markdown renderer has its own tests (Node 18 or newer):
+
+    node --test tests/markdown.test.js
 
 ## How approvals work
 

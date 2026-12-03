@@ -40,6 +40,22 @@ header h2 { margin: 0; font-size: 1rem; white-space: nowrap; overflow: hidden; t
 .bubble { max-width: 75ch; padding: 10px 12px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user { align-self: flex-end; background: var(--user); }
 .assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+.markdown { white-space: normal; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown p, .markdown ul, .markdown ol, .markdown pre, .markdown blockquote, .markdown table { margin: 0 0 .6em; }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6 { margin: .8em 0 .4em; font-size: 1.05rem; }
+.markdown h1 { font-size: 1.2rem; }
+.markdown ul, .markdown ol { padding-left: 1.4em; }
+.markdown li > ul, .markdown li > ol { margin: .2em 0 0; }
+.markdown code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); padding: 1px 4px; border-radius: 4px; }
+.markdown pre { background: var(--bg); padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
+.markdown pre code { background: none; padding: 0; white-space: pre; }
+.markdown blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--muted); }
+.markdown hr { border: 0; border-top: 1px solid var(--line); margin: .8em 0; }
+.markdown table { border-collapse: collapse; display: block; overflow-x: auto; }
+.markdown th, .markdown td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.markdown a { color: var(--accent); }
 .tool { align-self: flex-start; color: var(--muted); font-size: .85rem; }
 .approval { align-self: flex-start; background: var(--warn); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-width: 75ch; }
 .approval pre { margin: 6px 0; white-space: pre-wrap; font-size: .85rem; }

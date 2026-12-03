@@ -42,6 +42,19 @@ async function streamPost(path, body, onEvent) {
 
 // --- drawing --------------------------------------------------------------
 
+// The agent writes markdown; markdown.js draws it without ever using
+// innerHTML, so HTML in a reply shows as text instead of running.
+function reply(text) {
+  const el = add("bubble assistant markdown", "");
+  setReply(el, text);
+  return el;
+}
+
+function setReply(el, text) {
+  el.dataset.text = text;
+  el.replaceChildren(renderMarkdown(text));
+}
+
 function add(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -91,8 +104,8 @@ function handle(event, state) {
     threadId = event.id;
     loadThreads();
   } else if (event.type === "text") {
-    state.bubble ||= add("bubble assistant", "");
-    state.bubble.textContent += event.text;
+    state.bubble ||= reply("");
+    setReply(state.bubble, state.bubble.dataset.text + event.text);
   } else if (event.type === "retry") {
     // A bigger model is redoing that step; drop what the first one wrote.
     if (state.bubble) state.bubble.remove();
@@ -105,7 +118,7 @@ function handle(event, state) {
     approvalCard(event.call_id, event.name, event.input, event.can_decide);
   } else if (event.type === "done") {
     // The full reply is the final word (streamed pieces can repeat on a retry).
-    if (event.text) (state.bubble ||= add("bubble assistant", "")).textContent = event.text;
+    if (event.text) setReply(state.bubble ||= reply(""), event.text);
     state.bubble = null;
   } else if (event.type === "error") {
     add("notice", event.message);
@@ -189,6 +202,7 @@ async function openThread(id) {
   for (const item of thread.items) {
     if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input, item.can_decide);
     else if (item.role === "tool") toolLine(item.name, item.status);
+    else if (item.role === "assistant") reply(item.text);
     else add(`bubble ${item.role}`, item.text);
   }
   loadThreads();
