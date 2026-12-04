@@ -164,8 +164,25 @@ def weeks_between(earlier, later):
     return (date.fromisoformat(later) - date.fromisoformat(earlier)).days // 7
 
 
-def go_to_on_sale(go_to_meals, sale_items, week):
-    """Each go-to meal with the sale items it would use this week.
+def deal_percent(deal):
+    """A rough percent off from a deal in words, for ranking: BOGO is 50.
+    Anything else counts as 0 (still a deal, just not ranked by size)."""
+    text = deal.lower()
+    if "bogo" in text or "buy one get one" in text or "buy 1 get 1" in text:
+        return 50
+    found = re.search(r"(\d+)\s*%", text)
+    return min(int(found.group(1)), 100) if found else 0
+
+
+def publix_deal_for(ingredient, deals):
+    """The Publix deal (from store.deals) that covers `ingredient`, or None."""
+    found = [d for d in deals if matches_sale(ingredient, d["item"])]
+    return max(found, key=lambda d: deal_percent(d["deal"])) if found else None
+
+
+def go_to_on_sale(go_to_meals, sale_items, week, deals=()):
+    """Each go-to meal with what it would use that's on sale this week: Kroger
+    sales (`sale_items`) and Publix deals the family found (`deals`).
     Order: ones with something on sale first, and among those the ones not
     had in the last RECENT_WEEKS weeks, then the biggest discount. The ones
     with nothing on sale come last, so the plan can still use a favorite."""
@@ -177,10 +194,17 @@ def go_to_on_sale(go_to_meals, sale_items, week):
                      if matches_sale(ing["name"], i.get("term") or i["name"])]
             if found:  # the biggest discount for that ingredient
                 item = max(found, key=lambda i: i["percent_off"])
-                on_sale.append({"ingredient": ing["name"], "sale_item": item["name"],
+                on_sale.append({"ingredient": ing["name"], "store": "Kroger",
+                                "sale_item": item["name"],
                                 "size": item.get("size", ""), "sale_price": item["price"],
                                 "regular_price": item["regular"],
                                 "percent_off": item["percent_off"]})
+            deal = publix_deal_for(ing["name"], deals)
+            if deal:
+                on_sale.append({"ingredient": ing["name"], "store": "Publix",
+                                "sale_item": deal["item"], "deal": deal["deal"],
+                                "ends_on": deal["ends_on"],
+                                "percent_off": deal_percent(deal["deal"])})
         recent = bool(meal.get("last_chosen")) and \
             0 <= weeks_between(meal["last_chosen"], week) < RECENT_WEEKS
         entry = {"name": meal["name"], "tags": meal["tags"], "on_sale": on_sale}

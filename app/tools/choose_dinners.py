@@ -6,7 +6,8 @@ from . import _shared
 NAME = "choose_dinners"
 DESCRIPTION = ("Lock in this week's dinners from the vote (parents only) and fill the grocery "
                "list with what they need: only the chosen dinners' ingredients, minus what's in "
-               "the pantry, each marked with the Kroger pickup that covers its day. Give each "
+               "the pantry, each marked with the Kroger pickup that covers its day, or put on "
+               "the Publix list when it matches a Publix deal the family saved. Give each "
                "dinner a day if the family said one; otherwise days are filled from Monday.")
 INPUT_SCHEMA = {
     "type": "object",
@@ -56,7 +57,8 @@ def run(ctx, dinners):
 
     pickups = meals.load_settings()["pickups"]
     pantry = ctx.store.list_pantry()
-    chosen, at_home, added, no_pickup = [], [], 0, []
+    deals = ctx.store.deals("publix", _shared.today(ctx).isoformat())
+    chosen, at_home, added, no_pickup, publix = [], [], 0, [], []
     choices = []
     on_list = [i["name"] for i in ctx.store.list_groceries()]
     days = sorted(meals.assign_days(picks), key=lambda p: meals.DAYS.index(p[1]))
@@ -76,11 +78,17 @@ def run(ctx, dinners):
             name = meals.same_item(ing["name"], on_list) or ing["name"]
             if name not in on_list:
                 on_list.append(name)
+            deal = meals.publix_deal_for(ing["name"], deals)
+            if deal:
+                publix.append(f"{name} ({deal['item']}, {deal['deal']})")
             ctx.store.add_meal_ingredient(name, ing["quantity"], ing["section"],
-                                          option["name"], pickup, ctx.user["id"], meals.DAYS)
+                                          option["name"], pickup, ctx.user["id"], meals.DAYS,
+                                          store="publix" if deal else None)
             added += 1
     ctx.store.choose_meals(plan["id"], choices, ctx.user["id"])
     result = {"chosen": chosen, "ingredients_added": added, "already_at_home": at_home}
+    if publix:
+        result["publix_list"] = publix
     if no_pickup:
         result["no_pickup_covers"] = no_pickup
     return json.dumps(result)

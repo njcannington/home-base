@@ -38,7 +38,8 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `kroger.py`: reads prices and sales at your Kroger store through Kroger's
   developer API; `python -m app.kroger stores <ZIP>` finds your store id.
 - `meals.py`: the weekly dinner plan (which week, which pickup covers which
-  day, what's already in the pantry, which go-to meals are on sale) and the
+  day, what's already in the pantry, which go-to meals are on sale at Kroger
+  or in a Publix deal the family saved) and the
   dinner-vote text for the morning
   messages that come later; settings in `groceries.toml`.
 - `../web/`: the chat page (plain HTML, CSS and JavaScript, no build step).
@@ -67,7 +68,7 @@ an approval.
 
 Tests run offline with a stand-in model, no key needed:
 
-    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_push
+    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push
 
 The markdown renderer has its own tests (Node 18 or newer):
 

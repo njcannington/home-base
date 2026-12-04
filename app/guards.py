@@ -37,6 +37,10 @@ ACCESS = {
     "go_to_meals_on_sale": READ,
     "save_go_to_meal": SAFE,
     "remove_go_to_meal": NEEDS_APPROVAL,
+    # Publix deals the family found: notes at home, easy to redo.
+    "list_publix_deals": READ,
+    "save_publix_deal": SAFE,
+    "remove_publix_deal": SAFE,
     # Check-ins: only the person's own, and easy to undo.
     "list_check_ins": READ,
     "set_check_in": SAFE,

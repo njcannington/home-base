@@ -1,7 +1,7 @@
 """Everything saved: users, login sessions, threads (conversations), their
 messages, tool calls waiting on approval, the routing log, the grocery
-list, the pantry, the family's go-to meals, the weekly dinner plan and
-votes, a day's Kroger sales,
+list, the pantry, the family's go-to meals, Publix deals the family found,
+the weekly dinner plan and votes, a day's Kroger sales,
 the phones, iPads and watches that get Sidney's notifications, and the
 check-ins Sidney sends on a schedule.
 
@@ -85,7 +85,19 @@ CREATE TABLE IF NOT EXISTS grocery_items (
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     position INTEGER NOT NULL,
     meal TEXT,                   -- the chosen dinners it's for, if any
-    pickup TEXT                  -- the Kroger pickup day it's for, if any
+    pickup TEXT,                 -- the Kroger pickup day it's for, if any
+    store TEXT                   -- publix | costco | kroger; none means the Kroger list
+);
+-- Deals the family spotted themselves ("Publix has bacon BOGO"), since
+-- Publix has no API. They drop off after ends_on.
+CREATE TABLE IF NOT EXISTS store_deals (
+    store TEXT NOT NULL,         -- publix
+    item TEXT NOT NULL COLLATE NOCASE,
+    deal TEXT NOT NULL,          -- in their words: "BOGO", "$2.99/lb", "2 for $5"
+    ends_on TEXT NOT NULL,       -- YYYY-MM-DD, the last day it's good
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (store, item)
 );
 -- What's already at home, so the meal plan doesn't buy it again.
 CREATE TABLE IF NOT EXISTS pantry_items (
@@ -193,7 +205,7 @@ class Store:
             if "role" not in columns:  # databases made before roles existed
                 db.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'kid'")
             columns = [r["name"] for r in db.execute("PRAGMA table_info(grocery_items)")]
-            for column in ("meal", "pickup"):  # databases made before the meal plan
+            for column in ("meal", "pickup", "store"):  # made before the meal plan / stores
                 if column not in columns:
                     db.execute(f"ALTER TABLE grocery_items ADD COLUMN {column} TEXT")
             columns = [r["name"] for r in db.execute("PRAGMA table_info(meal_options)")]
@@ -514,8 +526,10 @@ class Store:
 
     # --- grocery list (shared by the family) -----------------------------------
 
-    def save_grocery(self, name, quantity, section, user_id):
-        """Add or update an item. Returns True if it was already there."""
+    def save_grocery(self, name, quantity, section, user_id, store=None):
+        """Add or update an item. `store` puts it on that store's list (a
+        Publix item has no Kroger pickup); None leaves the store as it was.
+        Returns True if it was already there."""
         with self._db() as db:
             existed = db.execute("SELECT 1 FROM grocery_items WHERE name = ?", (name,)).fetchone()
             if existed:
@@ -523,11 +537,15 @@ class Store:
                     "UPDATE grocery_items SET quantity = ?, section = ? WHERE name = ?",
                     (quantity, section, name),
                 )
+                if store:
+                    db.execute("UPDATE grocery_items SET store = ?, pickup = CASE WHEN ? = "
+                               "'kroger' THEN pickup END WHERE name = ?", (store, store, name))
             else:
                 db.execute(
-                    "INSERT INTO grocery_items (name, quantity, section, added_by, position) "
-                    "VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM grocery_items))",
-                    (name, quantity, section, user_id),
+                    "INSERT INTO grocery_items (name, quantity, section, added_by, position, "
+                    "store) VALUES (?, ?, ?, ?, "
+                    "(SELECT COALESCE(MAX(position), 0) + 1 FROM grocery_items), ?)",
+                    (name, quantity, section, user_id, store),
                 )
             return bool(existed)
 
@@ -537,28 +555,34 @@ class Store:
 
     def list_groceries(self):
         """Every item in the order added. `meal` and `pickup` are only there
-        for items the dinner plan added."""
+        for items the dinner plan added, and `store` for items not on the
+        Kroger list."""
         with self._db() as db:
             rows = db.execute(
-                "SELECT name, quantity, section, meal, pickup FROM grocery_items ORDER BY position"
+                "SELECT name, quantity, section, meal, pickup, store FROM grocery_items "
+                "ORDER BY position"
             )
             return [{k: v for k, v in dict(r).items() if v is not None} for r in rows]
 
-    def add_meal_ingredient(self, name, quantity, section, meal, pickup, user_id, day_order):
+    def add_meal_ingredient(self, name, quantity, section, meal, pickup, user_id, day_order,
+                            store=None):
         """Add an ingredient for a chosen dinner. If it's already on the list
         (same name, any case), add the quantities together in words
         ("1 lb + 2 lb"), note both dinners, and keep the earlier pickup
-        (`day_order` ranks days)."""
+        (`day_order` ranks days) and the store it's already on. A Publix
+        item (`store`) has no Kroger pickup."""
         with self._db() as db:
             row = db.execute("SELECT * FROM grocery_items WHERE name = ?", (name,)).fetchone()
             if not row:
                 db.execute(
                     "INSERT INTO grocery_items (name, quantity, section, added_by, position, meal, "
-                    "pickup) VALUES (?, ?, ?, ?, "
-                    "(SELECT COALESCE(MAX(position), 0) + 1 FROM grocery_items), ?, ?)",
-                    (name, quantity, section, user_id, meal, pickup),
+                    "pickup, store) VALUES (?, ?, ?, ?, "
+                    "(SELECT COALESCE(MAX(position), 0) + 1 FROM grocery_items), ?, ?, ?)",
+                    (name, quantity, section, user_id, meal, None if store else pickup, store),
                 )
                 return
+            if row["store"] and row["store"] != "kroger":
+                pickup = None
             meals = [m for m in (row["meal"] or "").split("; ") if m]
             if meal not in meals:
                 meals.append(meal)
@@ -644,6 +668,37 @@ class Store:
     def remove_go_to_meal(self, name):
         with self._db() as db:
             return db.execute("DELETE FROM go_to_meals WHERE name = ?", (name,)).rowcount > 0
+
+    # --- deals the family found (Publix) --------------------------------------------
+
+    def save_deal(self, store, item, deal, ends_on, user_id, today):
+        """Add a deal, or replace the one on the same item. Drops deals that
+        ended before `today` (YYYY-MM-DD). Returns True if it replaced one."""
+        with self._db() as db:
+            db.execute("DELETE FROM store_deals WHERE ends_on < ?", (today,))
+            existed = db.execute("SELECT 1 FROM store_deals WHERE store = ? AND item = ?",
+                                 (store, item)).fetchone()
+            if existed:  # keeps the item as first written
+                db.execute("UPDATE store_deals SET deal = ?, ends_on = ?, added_by = ?, "
+                           "created_at = ? WHERE store = ? AND item = ?",
+                           (deal, ends_on, user_id, time.time(), store, item))
+            else:
+                db.execute("INSERT INTO store_deals (store, item, deal, ends_on, added_by, "
+                           "created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                           (store, item, deal, ends_on, user_id, time.time()))
+            return bool(existed)
+
+    def deals(self, store, today):
+        """The deals still good on `today`, soonest to end first."""
+        with self._db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT store, item, deal, ends_on FROM store_deals WHERE store = ? AND "
+                "ends_on >= ? ORDER BY ends_on, item COLLATE NOCASE", (store, today))]
+
+    def remove_deal(self, store, item):
+        with self._db() as db:
+            return db.execute("DELETE FROM store_deals WHERE store = ? AND item = ?",
+                              (store, item)).rowcount > 0
 
     # --- weekly dinner plan ------------------------------------------------------
 
