@@ -71,6 +71,12 @@ function setReply(el, text) {
   el.replaceChildren(renderMarkdown(text));
 }
 
+function addPhoto(src) {
+  const el = Photos.bubble(src);
+  $("messages").append(el);
+  el.scrollIntoView({ block: "end" });
+}
+
 function add(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -298,6 +304,7 @@ async function openThread(id) {
   thread.items.forEach((item, i) => {
     if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input, item.can_decide);
     else if (item.role === "tool") toolItem(item.name, item.status, item.input, i < lastUser);
+    else if (item.image_id) addPhoto(`/api/images/${item.image_id}`);
     else if (item.role === "assistant") reply(item.text);
     else add(`bubble ${item.role}`, item.text);
   });
@@ -309,6 +316,7 @@ function newChat() {
   $("title").textContent = "New chat";
   $("messages").replaceChildren();
   $("app").classList.remove("menu-open");
+  Photos.clear();
   loadThreads();
   $("text").focus();
 }
@@ -345,18 +353,21 @@ $("logout").onclick = async (e) => {
   showLogin();
 };
 
-async function send(text) {
-  add("bubble user", text);
-  await run("/api/chat", { thread_id: threadId, text });
+// `photos`: from Photos.take(), shown and sent with the words.
+async function send(text, photos = []) {
+  for (const photo of photos) addPhoto(photo.url);
+  if (text) add("bubble user", text);
+  const images = photos.map(({ media_type, data }) => ({ media_type, data }));
+  await run("/api/chat", { thread_id: threadId, text, images });
 }
 
 $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const text = $("text").value.trim();
-  if (!text || busy) return;
+  if ((!text && !Photos.count()) || busy) return;
   $("text").value = "";
   growBox();
-  await send(text);
+  await send(text, Photos.take());
 };
 
 // Enter makes a new line; Ctrl+Enter (Cmd+Enter on a Mac) sends, as does
@@ -371,6 +382,7 @@ function growBox() {
 }
 $("text").addEventListener("input", growBox);
 $("new-chat").onclick = newChat;
+Photos.init((message) => add("notice", message));
 $("menu").onclick = () => $("app").classList.toggle("menu-open");
 
 (async () => {

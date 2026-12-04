@@ -46,11 +46,12 @@ struct ThreadDetail: Decodable {
 }
 
 /// One line of a saved conversation: a text bubble (role "user" or
-/// "assistant") or a tool Sidney used (role "tool"). Optionals (`?`) are
-/// the fields only some items have.
+/// "assistant"), a photo someone sent (`imageId`), or a tool Sidney used
+/// (role "tool"). Optionals (`?`) are the fields only some items have.
 struct ThreadItem: Decodable {
     let role: String
     let text: String?
+    let imageId: Int?
     let callId: Int?
     let name: String?
     let input: JSONValue?

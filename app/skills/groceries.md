@@ -1,11 +1,13 @@
 # Skill: grocery list
 
 Use this when someone wants to build, change or read the grocery list,
-says what's already at home or used up, or asks what to buy for the
-week's dinners and which pickup it's on.
+says what's already at home or used up, sends a photo of the pantry,
+fridge or freezer, or asks what to buy for the week's dinners and which
+pickup it's on.
 
 Tools: `add_grocery_item`, `remove_grocery_item`, `list_groceries`,
-`clear_groceries`, `add_pantry_item`, `remove_pantry_item`, `list_pantry`.
+`clear_groceries`, `add_pantry_item`, `remove_pantry_item`, `list_pantry`,
+`save_pantry_photo`.
 
 Picking the dinners is the dinner-plan skill. This skill is the shopping:
 the list the family shops from, fed by the locked-in week.
@@ -23,9 +25,34 @@ skipped as already at home. If a dinner's day has no pickup, say so.
 
 ## The pantry
 
-What's already at home, so the plan doesn't buy it again. When someone
-says they have something, `add_pantry_item`; when it's used up or gone,
+What's already at home, so the plan doesn't buy it again. Each item has a
+rough quantity, where it's kept (pantry, fridge, freezer...) and the date
+it was last seen. When someone says they have something, `add_pantry_item`
+(with a quantity or place if they gave one); when it's used up or gone,
 `remove_pantry_item`.
+
+### From a photo
+
+When someone sends a photo of the pantry, fridge, freezer or a food
+cabinet:
+
+1. Read what's in it. Name each item plainly ("black beans", "peanut
+   butter", not the brand) with a rough quantity ("3 cans", "half a jar",
+   "nearly empty"). Skip what you can't make out instead of guessing.
+2. If it isn't clear where the photo was taken, or whether they want it
+   saved, ask in one line. A photo of shelves with "here's our pantry" or
+   no words at all is clear enough: save it.
+3. `save_pantry_photo` with the place and the items. It adds new items and
+   updates ones already saved; it never takes anything off.
+4. Reply in a few lines: how many items were saved for that place, the
+   ones you weren't sure of, and anything in `not_seen` (saved for that
+   place before but not in this photo). Ask whether those are used up or
+   just out of frame. Take one off only when someone says it's gone.
+5. End by saying they can fix anything by telling you ("we're out of
+   rice", "that's 2 jars of salsa, not 1").
+
+When someone corrects the list, use `add_pantry_item` to change an item and
+`remove_pantry_item` to take one off.
 
 ## Changing and reading the list
 

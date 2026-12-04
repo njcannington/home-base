@@ -201,7 +201,15 @@ def to_openai_messages(system, messages):
                         result = f"Error: {result}"
                     out.append({"role": "tool", "tool_call_id": b["tool_use_id"], "content": result})
             text = "\n".join(b["text"] for b in content if b.get("type") == "text")
-            if text:
+            photos = [b["source"] for b in content
+                      if b.get("type") == "image" and b.get("source", {}).get("type") == "base64"]
+            if photos:  # OpenAI's format: the photo as a data URL
+                parts = [{"type": "image_url", "image_url": {
+                    "url": f"data:{p['media_type']};base64,{p['data']}"}} for p in photos]
+                if text:
+                    parts.append({"type": "text", "text": text})
+                out.append({"role": "user", "content": parts})
+            elif text:
                 out.append({"role": "user", "content": text})
     return out
 

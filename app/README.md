@@ -21,9 +21,11 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `routes.py`: shows the routing log.
 - `guards.py`: each tool tagged `read`, `safe` or `needs_approval`; call
   limits; the input screen.
-- `store.py`: SQLite: users, login sessions, threads, messages, tool calls
-  waiting on approval, the grocery list, devices that get notifications,
-  and check-ins.
+- `store.py`: SQLite: users, login sessions, threads, messages, photos sent
+  in chats, tool calls waiting on approval, the grocery list, the pantry,
+  devices that get notifications, and check-ins.
+- `images.py`: photos sent with a message: checks them (kind, size, up to
+  4) and hands them to a model that reads photos (see "Photos").
 - `tools/`: one file per tool (the function plus its description and schema).
 - `prompts/prompt.md`: who the agent is.
 - `skills/*.md`: one playbook per kind of request; all are added to the prompt.
@@ -73,11 +75,32 @@ an approval.
 
 Tests run offline with a stand-in model, no key needed:
 
-    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push
+    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push tests.test_photos
 
 The markdown renderer has its own tests (Node 18 or newer):
 
     node --test tests/markdown.test.js
+
+## Photos
+
+The 📷 button in the web chat (camera or photo library on a phone) and in
+the iPhone/iPad app attaches up to 4 photos to a message. They're shrunk to
+about 1600 px as JPEGs before sending, saved in the database with the
+conversation, and shown again when it's reopened (`GET /api/images/{id}`,
+only to the person whose chat it is).
+
+A message with a photo only goes to a model marked `images = true` in
+`models.toml` (Haiku, Sonnet and Opus; DeepSeek V4 Flash is text only), and
+skips the rules. Later messages in that chat can go to any model; a
+text-only one gets "a photo was shared here" in place of the photo.
+
+A photo of the pantry, fridge or freezer fills in the pantry list
+(`save_pantry_photo`, tagged `safe`, so it runs without an Approve tap):
+each item gets a rough quantity, where it's kept, and the date it was last
+seen. A photo never takes anything off. Items saved for that spot that
+weren't in the photo are listed back, and Sidney asks whether they're used
+up; one comes off only when someone says so. Anyone can correct the list
+in the chat ("we're out of rice", "that's 2 jars of salsa").
 
 ## How approvals work
 

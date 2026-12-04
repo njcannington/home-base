@@ -344,7 +344,8 @@ class MealPlanTest(unittest.TestCase):
     def test_pantry_tools(self):
         self.assertIn("Added", self.run_tool(self.nic, "add_pantry_item", name="rice")[0])
         self.assertIn("already", self.run_tool(self.nic, "add_pantry_item", name="Rice")[0])
-        self.assertEqual(json.loads(self.run_tool(self.nic, "list_pantry")[0]), ["rice"])
+        self.assertEqual([i["name"] for i in json.loads(self.run_tool(self.nic, "list_pantry")[0])],
+                         ["rice"])
         self.assertIn("Took", self.run_tool(self.nic, "remove_pantry_item", name="RICE")[0])
         self.assertEqual(self.run_tool(self.nic, "list_pantry")[0], "The pantry list is empty.")
 

@@ -33,9 +33,13 @@ ACCESS = {
     "propose_dinners": SAFE,
     "vote_dinners": SAFE,
     "choose_dinners": SAFE,      # parents only; adds to the home list, easy to undo
+    # Pantry: notes about what's at home. A photo adds and updates items but
+    # never takes any off: what a photo didn't show is only listed, and an
+    # item comes off when someone says it's gone (remove_pantry_item).
     "list_pantry": READ,
     "add_pantry_item": SAFE,
     "remove_pantry_item": SAFE,
+    "save_pantry_photo": SAFE,
     # Go-to meals: anyone in the family adds and edits them; taking one off
     # loses its ingredients and how-to, so it asks first.
     "list_go_to_meals": READ,
@@ -73,10 +77,11 @@ def access_for(tool_name):
     return ACCESS.get(tool_name, NEEDS_APPROVAL)
 
 
-def screen_message(text):
-    """Return the cleaned message, or raise Rejected."""
+def screen_message(text, photos=0):
+    """Return the cleaned message, or raise Rejected. A message with a photo
+    may have no words."""
     text = (text or "").strip()
-    if not text:
+    if not text and not photos:
         raise Rejected("Type a message first.")
     if len(text) > MAX_MESSAGE_CHARS:
         raise Rejected(f"That's too long. Keep it under {MAX_MESSAGE_CHARS} characters.")

@@ -35,6 +35,7 @@ class ModelSpec:
     id: str          # the provider's model id
     use_for: str     # shown to the router
     price: str = ""
+    images: bool = False  # reads photos (models.toml `images = true`)
     options: dict = field(default_factory=dict)  # provider-specific extras
 
 
@@ -51,15 +52,32 @@ class Catalog:
     def get(self, name):
         return next((m for m in self.models if m.name == name), None)
 
-    def names(self):
-        return [m.name for m in self.models]
+    def names(self, images=False):
+        """Usable model names, cheapest first. images=True: only those that
+        read photos."""
+        return [m.name for m in self.models if m.images or not images]
 
-    def next_after(self, name):
+    def sees_images(self, name):
+        model = self.get(name)
+        return bool(model and model.images)
+
+    def next_after(self, name, images=False):
+        """The next model up from `name`. images=True skips any that can't
+        read photos."""
         names = self.names()
         if name not in names:
             return None
-        i = names.index(name)
-        return names[i + 1] if i + 1 < len(names) else None
+        for later in names[names.index(name) + 1:]:
+            if not images or self.sees_images(later):
+                return later
+        return None
+
+    def for_images(self, name):
+        """`name` if it reads photos, otherwise the first model up from it
+        that does, otherwise the cheapest one that does (None if none can)."""
+        if self.sees_images(name):
+            return name
+        return self.next_after(name, images=True) or next(iter(self.names(images=True)), None)
 
 
 def load(path=MODELS_FILE, env=None):
@@ -79,8 +97,9 @@ def from_dict(data, env):
         spec = ModelSpec(
             name=entry["name"], provider=entry["provider"], id=entry["id"],
             use_for=entry.get("use_for", ""), price=entry.get("price", ""),
+            images=bool(entry.get("images", False)),
             options={k: v for k, v in entry.items()
-                     if k not in ("name", "provider", "id", "use_for", "price")})
+                     if k not in ("name", "provider", "id", "use_for", "price", "images")})
         if spec.name in seen:
             raise ConfigError(f"model {spec.name} is listed twice")
         seen.add(spec.name)

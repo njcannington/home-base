@@ -5,7 +5,9 @@
 
 POST /api/chat and POST /api/approvals/{id} stream the reply back as
 server-sent events (one JSON object per `data:` line); see agent.py for
-the event shapes.
+the event shapes. A chat message can carry photos:
+`"images": [{"media_type": "image/jpeg", "data": "<base64>"}]` (images.py),
+and GET /api/images/{id} gives one back to the person whose chat it's in.
 
 The web page signs in with a cookie. The phone, iPad and watch app sends
 `"client": "app"` when it signs in, gets the session token back, and sends
@@ -27,10 +29,11 @@ from pathlib import Path
 from starlette.applications import Starlette
 from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
+from . import images
 from .agent import Agent, NotAllowed
 from .guards import Rejected, can_decide
 from .push import Notifier, valid_token, valid_topic
@@ -157,8 +160,23 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         thread_id = body.get("thread_id")
         if thread_id is not None and not isinstance(thread_id, int):
             return JSONResponse({"error": "Bad request."}, status_code=400)
-        events = agent.send(user, thread_id, str(body.get("text", "")))
+        try:
+            photos = images.decode(body.get("images"))
+        except images.BadImage as err:
+            return JSONResponse({"error": str(err)}, status_code=400)
+        events = agent.send(user, thread_id, str(body.get("text", "")), photos)
         return await stream(tell_parents(events, user))
+
+    @signed_in
+    async def image(request, user):
+        """A photo from one of the user's own conversations."""
+        found = await run_in_threadpool(store.get_image, request.path_params["image_id"],
+                                        user["id"])
+        if not found:
+            return JSONResponse({"error": "No such photo."}, status_code=404)
+        return Response(found["data"], media_type=found["media_type"],
+                        headers={"Cache-Control": "private, max-age=86400",
+                                 "X-Content-Type-Options": "nosniff"})
 
     def tell_parents(events, user):
         """Pass events through; when a kid's request stops for a yes, notify
@@ -232,6 +250,7 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         Route("/api/threads", threads),
         Route("/api/threads/{thread_id:int}", thread),
         Route("/api/chat", chat, methods=["POST"]),
+        Route("/api/images/{image_id:int}", image),
         Route("/api/approvals", waiting),
         Route("/api/approvals/{call_id:int}", approval, methods=["POST"]),
         Route("/api/devices", add_device, methods=["POST"]),
@@ -286,6 +305,8 @@ def thread_view(store, thread_id, user):
         for block in content:
             if block.get("type") == "text" and block["text"].strip():
                 items.append({"role": message["role"], "text": block["text"]})
+            elif block.get("type") == "image" and "image_id" in block:
+                items.append({"role": message["role"], "image_id": block["image_id"]})
             elif block.get("type") == "tool_use" and block["id"] in calls:
                 call = calls[block["id"]]
                 items.append({"role": "tool", "call_id": call["id"], "name": call["name"],

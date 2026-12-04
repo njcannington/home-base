@@ -62,11 +62,28 @@ struct HomeBaseClient: Sendable {
     }
 
     /// Send a message and get Sidney's reply as it's written.
-    /// Pass threadID nil to start a new conversation.
-    func chat(threadID: Int?, text: String) -> AsyncThrowingStream<ChatEvent, Error> {
+    /// Pass threadID nil to start a new conversation. `photos` are JPEG
+    /// data; they go as base64 text inside the JSON.
+    func chat(threadID: Int?, text: String, photos: [Data] = [])
+        -> AsyncThrowingStream<ChatEvent, Error>
+    {
         var body: [String: AnyEncodable] = ["text": AnyEncodable(text)]
         if let threadID { body["thread_id"] = AnyEncodable(threadID) }
+        if !photos.isEmpty {
+            let images = photos.map {
+                ["media_type": "image/jpeg", "data": $0.base64EncodedString()]
+            }
+            body["images"] = AnyEncodable(images)
+        }
         return stream("/api/chat", body: body)
+    }
+
+    /// A photo from one of your conversations, as the bytes of the image file.
+    func image(_ id: Int) async throws -> Data {
+        let (data, response) = try await URLSession.shared.data(
+            for: request("GET", "/api/images/\(id)"))
+        try Self.check(response, data: data)
+        return data
     }
 
     /// Approve or decline a waiting request, then hear the rest of the reply.

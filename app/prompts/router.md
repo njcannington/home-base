@@ -7,7 +7,9 @@ Pick one model. They're listed cheapest first:
 
 {models}
 
-Judge the newest message. The earlier conversation is there only to make
+Judge the newest message. "[1 photo attached]" means it came with a
+photo: reading a photo of a crowded shelf or a page of homework well takes
+more care than reading a label or a single item. The earlier conversation is there only to make
 short replies like "yes" or "do that" make sense. When you're torn between
 two models, pick the one further down the list.
 

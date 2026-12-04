@@ -62,6 +62,8 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false   # only standard https: skips a TestFlight question
+        # Shown when the app first asks to use the camera (the photo button).
+        NSCameraUsageDescription: Take a photo to send to Sidney, like your pantry shelves.
     entitlements:
       path: HomeBase/HomeBase.entitlements
       properties:
