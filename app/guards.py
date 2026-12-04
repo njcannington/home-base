@@ -15,6 +15,8 @@ SAFE = "safe"
 NEEDS_APPROVAL = "needs_approval"
 
 ACCESS = {
+    # Shows the person a pick-from-a-list form; changes nothing.
+    "offer_choices": READ,
     "list_groceries": READ,
     "add_grocery_item": SAFE,
     "remove_grocery_item": SAFE,

@@ -24,7 +24,7 @@ would change anything isn't run, since nobody is there to ask.
 `send` and `decide` are generators of small event dicts the web page shows:
 
     {"type": "text", "text": "..."}                 reply text as it streams
-    {"type": "tool", "call_id", "name", "status"}   a tool ran (done)
+    {"type": "tool", "call_id", "name", "status", "input"}   a tool ran (done)
     {"type": "approval", "call_id", "name", "input", "can_decide"}
                                                     a tool is waiting for a yes
                                                     (a kid's waits for a parent)
@@ -220,7 +220,7 @@ class Agent:
                     output, is_error = tools.run(use["name"], use["input"], self._ctx(user))
                     call_id = self._record(thread_id, message_id, use, "done", output, is_error)
                     yield {"type": "tool", "call_id": call_id, "name": use["name"],
-                           "status": "error" if is_error else "done"}
+                           "status": "error" if is_error else "done", "input": use["input"]}
 
             if waiting:
                 yield {"type": "waiting"}

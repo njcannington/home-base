@@ -243,6 +243,26 @@ class AgentTest(Base):
         self.assertTrue(next(e for e in events if e["type"] == "approval")["can_decide"])
         self.assertEqual(self.store.kids_waiting(), [])
 
+    def test_offer_choices_shows_a_form_without_asking(self):
+        form = {"question": "Which dinners?", "multiple": True,
+                "options": [{"label": "Tacos", "detail": "a favorite"}, {"label": "Chili"}]}
+        self.model.add(uses(tool_use("t1", "offer_choices", form)), ends("Pick the ones you want."))
+        events = self.send(self.nic, None, "what's for dinner?")
+
+        shown = [e for e in events if e["type"] == "tool"]
+        self.assertEqual(shown[0]["name"], "offer_choices")
+        self.assertEqual(shown[0]["status"], "done")
+        self.assertEqual(shown[0]["input"], form)  # the page builds the form from this
+        self.assertEqual(guards.access_for("offer_choices"), guards.READ)
+
+    def test_offer_choices_refuses_a_bad_form(self):
+        ctx = tools.Context(self.store, self.nic)
+        for bad in ({"question": "Pick", "multiple": True, "options": [{"label": "only one"}]},
+                    {"question": "Pick", "multiple": True, "options": [{"label": ""}, {"label": "b"}]},
+                    {"question": "", "multiple": False, "options": [{"label": "a"}, {"label": "b"}]}):
+            output, is_error = tools.run("offer_choices", bad, ctx)
+            self.assertTrue(is_error, bad)
+
     def test_bad_tool_input_is_refused_before_running(self):
         output, is_error = tools.run("add_grocery_item", {"name": "milk", "section": "garage"},
                                      tools.Context(self.store, self.nic))

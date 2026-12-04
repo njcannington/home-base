@@ -8,7 +8,7 @@ in the week's dinners.
 Tools: `save_go_to_meal`, `list_go_to_meals`, `remove_go_to_meal`,
 `go_to_meals_on_sale`, `kroger_sales`, `kroger_price`, `save_publix_deal`,
 `list_publix_deals`, `remove_publix_deal`, `propose_dinners`,
-`show_dinner_vote`, `vote_dinners`, `choose_dinners`.
+`show_dinner_vote`, `vote_dinners`, `choose_dinners`, `offer_choices`.
 
 The point: plan meals first, from what the family already likes, and buy
 for those meals, not for sales. Turning the locked-in week into a shopping
@@ -70,18 +70,24 @@ own.
      home (the list step skips those).
    - Save 5 or 6 with `propose_dinners`: a go-to meal as just `go_to_meal`
      and its sale items (its saved ingredients are used), a new one in
-     full. Then show them numbered with the sale items each one uses and
-     its sale price or deal and the store, in a few short lines, marking
-     the go-to meals ("a favorite"), and ask people to vote by number.
+     full. Then call `offer_choices` with `multiple: true`, the dinners in
+     number order, each `label` the dinner's name and each `detail` the
+     sale items it uses with the sale price or deal and the store, marking
+     the go-to meals ("a favorite"). Reply in one line asking them to pick
+     the ones they want; the form shows the options, so don't list them.
    - With no go-to meals saved yet, plan from the sales alone and say once
      that they can tell you meals the family likes to start from.
-2. **Votes.** When someone answers with numbers or names ("2 and 4",
-   "the tacos"), call `vote_dinners` with every number they want; it
-   replaces their earlier votes. Kids vote too. Use `show_dinner_vote` to
-   see the tally.
+2. **Votes.** When someone answers with numbers or names ("My picks: 2.
+   Tacos, 4. Chili", "2 and 4", "the tacos"), call `vote_dinners` with
+   every number they want; it replaces their earlier votes. Kids vote too.
+   When someone wants to see the options or vote and the vote is open,
+   `show_dinner_vote`, then `offer_choices` as above. Use
+   `show_dinner_vote` to see the tally.
 3. **Locking in.** When a parent says to lock it in, call
-   `show_dinner_vote`, then `choose_dinners` with the numbers they pick (if
-   they say "go with the votes", take the top ones and say which). Use the
+   `show_dinner_vote`, then `choose_dinners` with the numbers they pick.
+   If they haven't said which, `offer_choices` with the options and their
+   vote counts in `detail` lets them tap. If they say "go with the votes",
+   take the top ones and say which. Use the
    days they give; otherwise leave days out. Only parents can choose; tell
    a kid it's a parent's call and that their vote counts.
    `choose_dinners` also hands the chosen dinners to the grocery list;
