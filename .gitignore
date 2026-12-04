@@ -5,3 +5,12 @@ __pycache__/
 data/
 .env
 .venv/
+# Made by `xcodegen` from ios/project.yml
+ios/HomeBase.xcodeproj/
+ios/HomeBase/Info.plist
+ios/HomeBase/HomeBase.entitlements
+ios/HomeBaseWatch/Info.plist
+ios/HomeBaseWatch/HomeBaseWatch.entitlements
+xcuserdata/
+DerivedData/
+*.p8
