@@ -384,6 +384,12 @@ function growBox() {
 $("text").addEventListener("input", growBox);
 $("new-chat").onclick = newChat;
 Photos.init((message) => add("notice", message));
+
+// If something on this page breaks, say so in the chat instead of failing
+// silently, so a problem on a phone can be told back.
+window.addEventListener("error", (e) => add("notice", `Something went wrong on this page: ${e.message}`));
+window.addEventListener("unhandledrejection", (e) =>
+  add("notice", `Something went wrong on this page: ${e.reason?.message || e.reason}`));
 $("menu").onclick = () => $("app").classList.toggle("menu-open");
 
 (async () => {

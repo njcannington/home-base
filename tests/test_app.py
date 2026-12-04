@@ -396,6 +396,12 @@ class ServerTest(Base):
         for path in ("/", "/static/app.js", "/static/photos.js"):
             self.assertEqual(self.client.get(path).headers["cache-control"], "no-cache", path)
 
+    def test_page_asks_for_the_current_scripts(self):
+        page = self.client.get("/").text
+        self.assertRegex(page, r'src="/static/app\.js\?v=\d+"')
+        self.assertRegex(page, r'src="/static/photos\.js\?v=\d+"')
+        self.assertEqual(self.client.get("/static/app.js?v=1").status_code, 200)
+
     def test_chat_approve_and_reopen(self):
         self.assertEqual(self.login().status_code, 200)
         self.model.add(uses(tool_use("t1", "clear_groceries", {})))

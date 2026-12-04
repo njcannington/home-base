@@ -13,33 +13,59 @@ const Photos = (() => {
 
   const tray = () => document.getElementById("photo-tray");
 
-  function load(file) {
+  const TAKES = ["image/jpeg", "image/png", "image/webp", "image/gif"];  // what the server takes
+  const MAX_BYTES = 5 * 1024 * 1024;
+
+  function load(url) {
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
       const img = new Image();
-      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("That photo couldn't be opened.")); };
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("That photo couldn't be opened."));
       img.src = url;
     });
   }
 
+  function readAsDataURL(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("That photo couldn't be read."));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function asPhoto(url) {
+    const media_type = url.slice(5, url.indexOf(";"));
+    return { media_type, data: url.slice(url.indexOf(",") + 1), url };
+  }
+
   async function shrink(file) {
-    const img = await load(file);
-    const scale = Math.min(1, LONG_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(img.naturalWidth * scale);
-    canvas.height = Math.round(img.naturalHeight * scale);
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    const url = canvas.toDataURL("image/jpeg", 0.85);
-    return { media_type: "image/jpeg", data: url.slice(url.indexOf(",") + 1), url };
+    const blobUrl = URL.createObjectURL(file);
+    try {
+      const img = await load(blobUrl);
+      const scale = Math.min(1, LONG_SIDE / Math.max(img.naturalWidth, img.naturalHeight, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL("image/jpeg", 0.85);
+      if (!url.startsWith("data:image/jpeg")) throw new Error("That photo couldn't be shrunk.");
+      return asPhoto(url);
+    } catch (err) {
+      // Couldn't redraw it: send it as it is, if the server takes it.
+      if (TAKES.includes(file.type) && file.size <= MAX_BYTES) return asPhoto(await readAsDataURL(file));
+      throw err;
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
   }
 
   function drawTray() {
     const count = document.getElementById("photo-count");
-    count.hidden = pending.length === 0;
-    count.textContent = pending.length;
-    document.getElementById("attach").title =
-      pending.length ? `${pending.length} photo${pending.length > 1 ? "s" : ""} added` : "Add a photo";
+    if (count) {
+      count.hidden = pending.length === 0;
+      count.textContent = pending.length;
+    }
     tray().hidden = pending.length + loading === 0;
     const tiles = pending.map((photo, i) => {
       const chip = document.createElement("div");
@@ -91,11 +117,19 @@ const Photos = (() => {
     // Wire the photo button; onError shows a message on the page.
     init(onError) {
       const input = document.getElementById("photo-input");
-      input.onchange = async () => {
-        const files = [...input.files];
-        input.value = "";   // so the same photo can be picked again
-        await add(files, onError);
-      };
+      input.addEventListener("change", async () => {
+        try {
+          const files = Array.from(input.files || []);
+          if (!files.length) return;
+          await add(files, onError);
+        } catch (err) {
+          loading = 0;
+          drawTray();
+          onError(`That photo didn't attach: ${err.message}`);
+        } finally {
+          input.value = "";   // so the same photo can be picked again
+        }
+      });
     },
     count: () => pending.length,
     loading: () => loading > 0,

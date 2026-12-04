@@ -24,6 +24,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -95,7 +96,7 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         return wrapped
 
     async def index(request):
-        return FileResponse(WEB / "index.html", headers=FRESH)
+        return Response(page_html(), media_type="text/html", headers=FRESH)
 
     async def login(request):
         body = await read_json(request)
@@ -293,6 +294,20 @@ async def stream(events):
 # "not modified" when nothing changed), so a phone never mixes a new page
 # with an old script after an update.
 FRESH = {"Cache-Control": "no-cache"}
+
+
+def page_html():
+    """index.html with each /static/ file's address tagged by when it last
+    changed, so after an update the page asks for the new script, not a
+    copy the phone kept."""
+    html = (WEB / "index.html").read_text()
+
+    def tagged(match):
+        path = WEB / match.group(1)
+        version = int(path.stat().st_mtime) if path.is_file() else 0
+        return f'"/static/{match.group(1)}?v={version}"'
+
+    return re.sub(r'"/static/([\w.-]+)"', tagged, html)
 
 
 class FreshStaticFiles(StaticFiles):
