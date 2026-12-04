@@ -69,6 +69,15 @@ header h2 { margin: 0; font-size: .85rem; font-weight: normal; color: var(--mute
 .approval { align-self: flex-start; background: var(--warn); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-width: 75ch; }
 .approval pre { margin: 6px 0; white-space: pre-wrap; font-size: .85rem; }
 .approval .actions { display: flex; gap: 8px; }
+.choices { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; max-width: 75ch; display: grid; gap: 6px; margin-left: 40px; }
+.choices .hint { color: var(--muted); font-size: .85rem; }
+.choices .options { display: grid; gap: 4px; }
+.choices label { display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px; border-radius: 6px; cursor: pointer; }
+.choices label:hover { background: var(--bg); }
+.choices input { margin-top: 4px; flex: none; }
+.choices .label, .choices .detail { display: block; }
+.choices .detail { color: var(--muted); font-size: .85rem; }
+.choices button { justify-self: start; }
 .notice { align-self: center; color: var(--error); font-size: .9rem; }
 #composer { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
 #text { flex: 1; resize: none; max-height: 40vh; }
@@ -78,5 +87,6 @@ header h2 { margin: 0; font-size: .85rem; font-weight: normal; color: var(--mute
   #sidebar { position: fixed; inset: 0 25% 0 0; z-index: 2; display: none; }
   #app.menu-open #sidebar { display: flex; }
   #menu { display: block; }
-  .bubble, .approval { max-width: 90%; }
+  .bubble, .approval, .choices { max-width: 90%; }
+  .choices { margin-left: 0; }
 }
