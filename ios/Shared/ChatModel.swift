@@ -5,6 +5,9 @@ import Observation
 struct Bubble: Identifiable, Equatable {
     enum Kind: Equatable {
         case user(String)
+        /// A photo the person sent: its bytes when just sent from this device,
+        /// or its id on the server when the conversation was reopened.
+        case photo(imageID: Int?, data: Data?)
         case sidney(String)
         /// A tool Sidney used. status: done | error | pending | approved | declined
         case tool(callID: Int?, name: String, input: String, status: String, canDecide: Bool)
@@ -48,11 +51,15 @@ final class ChatModel {
         }
     }
 
-    func send(_ text: String, using app: AppModel) async {
+    /// `photos`: JPEG data, already shrunk (PhotoShrinker on the phone).
+    func send(_ text: String, photos: [Data] = [], using app: AppModel) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isWorking, let client = app.client else { return }
-        bubbles.append(Bubble(kind: .user(text)))
-        await run(client.chat(threadID: threadID, text: text), app: app)
+        guard !text.isEmpty || !photos.isEmpty, !isWorking, let client = app.client else { return }
+        for photo in photos {
+            bubbles.append(Bubble(kind: .photo(imageID: nil, data: photo)))
+        }
+        if !text.isEmpty { bubbles.append(Bubble(kind: .user(text))) }
+        await run(client.chat(threadID: threadID, text: text, photos: photos), app: app)
     }
 
     func decide(callID: Int, approve: Bool, using app: AppModel) async {
@@ -127,6 +134,9 @@ final class ChatModel {
     private static func bubble(from item: ThreadItem) -> Bubble? {
         switch item.role {
         case "user":
+            if let imageID = item.imageId {
+                return Bubble(kind: .photo(imageID: imageID, data: nil))
+            }
             return item.text.map { Bubble(kind: .user($0)) }
         case "assistant":
             return item.text.map { Bubble(kind: .sidney($0)) }

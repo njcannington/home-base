@@ -1,11 +1,20 @@
+import PhotosUI
 import SwiftUI
 
-/// One conversation with Sidney: the bubbles, approvals, and a box to type in.
+/// One conversation with Sidney: the bubbles, approvals, and a box to type
+/// in, with a photo button (camera or photo library).
 struct ChatView: View {
     @Environment(AppModel.self) private var app
     @State private var chat: ChatModel
     @State private var draft = ""
     @FocusState private var typing: Bool
+    /// Photos picked for the next message, already shrunk to JPEG.
+    @State private var photos: [Data] = []
+    @State private var libraryItems: [PhotosPickerItem] = []
+    @State private var showingLibrary = false
+    @State private var showingCamera = false
+
+    private static let maxPhotos = 4   // the server takes up to 4 a message
 
     init(threadID: Int?, onThreadStarted: ((Int) -> Void)? = nil) {
         let model = ChatModel(threadID: threadID)
@@ -48,6 +57,25 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom) { inputBar }
+        .photosPicker(isPresented: $showingLibrary, selection: $libraryItems,
+                      maxSelectionCount: max(1, Self.maxPhotos - photos.count), matching: .images)
+        .onChange(of: libraryItems) { _, items in
+            guard !items.isEmpty else { return }
+            libraryItems = []
+            Task {
+                for item in items where photos.count < Self.maxPhotos {
+                    if let jpeg = await PhotoShrinker.jpeg(from: item) { photos.append(jpeg) }
+                }
+            }
+        }
+        .fullScreenCover(isPresented: $showingCamera) {
+            CameraPicker { image in
+                if photos.count < Self.maxPhotos, let jpeg = PhotoShrinker.jpeg(image) {
+                    photos.append(jpeg)
+                }
+            }
+            .ignoresSafeArea()
+        }
         .navigationTitle(chat.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await chat.load(using: app) }
@@ -55,27 +83,56 @@ struct ChatView: View {
     }
 
     private var inputBar: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            TextField("Message Sidney", text: $draft, axis: .vertical)
-                .lineLimit(1...5)
-                .focused($typing)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 18))
-            Button {
-                let text = draft
-                draft = ""
-                Task { await chat.send(text, using: app) }
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 30))
+        VStack(alignment: .leading, spacing: 8) {
+            if !photos.isEmpty { PhotoTray(photos: $photos) }
+            HStack(alignment: .bottom, spacing: 8) {
+                photoButton
+                textAndSend
             }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || chat.isWorking)
-            .accessibilityLabel("Send")
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
         .background(.bar)
+    }
+
+    /// Take a photo or pick some from the library.
+    private var photoButton: some View {
+        Menu {
+            if CameraPicker.isAvailable {
+                Button { showingCamera = true } label: { Label("Take Photo", systemImage: "camera") }
+            }
+            Button { showingLibrary = true } label: {
+                Label("Choose Photos", systemImage: "photo.on.rectangle")
+            }
+        } label: {
+            Image(systemName: "camera.circle.fill")
+                .font(.system(size: 30))
+        }
+        .disabled(chat.isWorking || photos.count >= Self.maxPhotos)
+        .accessibilityLabel("Add a photo")
+    }
+
+    @ViewBuilder
+    private var textAndSend: some View {
+        TextField("Message Sidney", text: $draft, axis: .vertical)
+            .lineLimit(1...5)
+            .focused($typing)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 18))
+        Button {
+            let text = draft
+            let sending = photos
+            draft = ""
+            photos = []
+            Task { await chat.send(text, photos: sending, using: app) }
+        } label: {
+            Image(systemName: "arrow.up.circle.fill")
+                .font(.system(size: 30))
+        }
+        .disabled((draft.trimmingCharacters(in: .whitespaces).isEmpty && photos.isEmpty)
+                  || chat.isWorking)
+        .accessibilityLabel("Send")
     }
 }
 
@@ -111,6 +168,8 @@ struct BubbleView: View {
                     .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
                     .textSelection(.enabled)
             }
+        case .photo(let imageID, let data):
+            PhotoBubble(imageID: imageID, data: data)
         case .sidney(let text):
             HStack(alignment: .top, spacing: 8) {
                 SidneyAvatar()

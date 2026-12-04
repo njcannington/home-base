@@ -37,7 +37,7 @@ would change anything isn't run, since nobody is there to ask.
 from datetime import datetime
 from pathlib import Path
 
-from . import guards, router, tools
+from . import guards, images, router, tools
 from .guards import NEEDS_APPROVAL, READ
 
 HERE = Path(__file__).parent
@@ -69,20 +69,29 @@ class Agent:
 
     # --- entry points ----------------------------------------------------------
 
-    def send(self, user, thread_id, text):
-        """A new message from `user`. Pass thread_id=None to start a thread."""
-        text = guards.screen_message(text)
+    def send(self, user, thread_id, text, photos=None):
+        """A new message from `user`. Pass thread_id=None to start a thread.
+        `photos`: [(media_type, bytes)] from images.decode, sent with it."""
+        photos = photos or []
+        text = guards.screen_message(text, len(photos))
+        name = self.model.default_name
+        if photos:
+            # Only a model that reads photos can take this turn.
+            name = self.model.catalog.for_images(name)
+            if name is None:
+                raise guards.Rejected("None of the models set up here can read photos. "
+                                      "Add an Anthropic key to .env to send them.")
         if thread_id is None:
-            thread_id = self.store.new_thread(user["id"], text)
+            thread_id = self.store.new_thread(user["id"], text or "Photo")
             yield {"type": "thread", "id": thread_id}
         elif not self.store.get_thread(thread_id, user["id"]):
             raise NotAllowed("No such conversation.")
 
-        name = self.model.default_name
         if self.router:
-            pick = self.router.pick(self.store.messages(thread_id), text)
+            pick = self.router.pick(self.store.messages(thread_id), text, photos=len(photos))
             name = pick.model
-            self._log_route(thread_id, user, text, name, pick.source, pick.reason)
+            logged = text if not photos else f"[{len(photos)} photo] {text}".strip()
+            self._log_route(thread_id, user, logged, name, pick.source, pick.reason)
 
         # If calls are still waiting, the user moved on: decline them so the
         # history stays valid (every tool call needs a result).
@@ -94,9 +103,14 @@ class Agent:
                         call["id"], "declined", "Not done: they moved on without approving it.",
                         decided_by=user["id"])
             content += self._results(message_id)
-        content.append({"type": "text", "text": text})
+        # Photos go before the words, as the Claude API suggests.
+        for media_type, data in photos:
+            image_id = self.store.add_image(thread_id, user["id"], media_type, data)
+            content.append({"type": "image", "image_id": image_id})
+        if text:
+            content.append({"type": "text", "text": text})
         self.store.add_message(thread_id, "user", content)
-        yield from self._loop(user, thread_id, name)
+        yield from self._loop(user, thread_id, name, photos=bool(photos))
 
     def decide(self, user, call_id, approve):
         """Approve or decline a waiting tool call, then resume the turn.
@@ -129,7 +143,8 @@ class Agent:
         if self.router:
             name = self.router.resume(self.store.last_route(call["thread_id"]))
             self._log_route(call["thread_id"], owner, "", name, "resume", "after an approval")
-        yield from self._loop(owner, call["thread_id"], name, acted=True)
+        yield from self._loop(owner, call["thread_id"], name, acted=True,
+                              photos=_turn_has_photo(self.store.messages(call["thread_id"])))
 
     def check_in(self, user, title, instructions, now=None):
         """Have Sidney write `user` a message first, in a new thread.
@@ -153,15 +168,20 @@ class Agent:
 
     # --- the loop --------------------------------------------------------------
 
-    def _loop(self, user, thread_id, name, acted=False, read_only=False):
+    def _loop(self, user, thread_id, name, acted=False, read_only=False, photos=False):
+        """`photos`: this turn's message has a photo, so moving up skips
+        models that can't read it."""
         calls_this_turn = 0
         escalations = 0
         for _ in range(guards.MAX_STEPS):
-            up = self.router and escalations < router.MAX_ESCALATIONS and self.router.next_up(name)
+            up = (self.router and escalations < router.MAX_ESCALATIONS
+                  and self.router.next_up(name, photos=photos))
             reply, problem = None, None
+            messages = images.for_model(self.store.messages(thread_id), self.store,
+                                        self.model.catalog.sees_images(name))
             try:
                 for kind, data in self.model.stream(
-                        self.system, self.store.messages(thread_id), tools.schemas(), model=name):
+                        self.system, messages, tools.schemas(), model=name):
                     if kind == "text":
                         yield {"type": "text", "text": data}
                     else:
@@ -254,6 +274,20 @@ class Agent:
     def _messages_waiting(self, thread_id):
         pending = self.store.tool_calls(thread_id, status="pending")
         return sorted({c["message_id"] for c in pending})
+
+
+def _turn_has_photo(messages):
+    """Whether the message that started the current turn had a photo: the
+    last user message that isn't only tool results."""
+    for message in reversed(messages):
+        content = message["content"]
+        if message["role"] != "user":
+            continue
+        if isinstance(content, str):
+            return False
+        if any(b.get("type") != "tool_result" for b in content):
+            return any(b.get("type") == "image" for b in content)
+    return False
 
 
 def _text_of(content):

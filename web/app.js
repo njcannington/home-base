@@ -71,6 +71,12 @@ function setReply(el, text) {
   el.replaceChildren(renderMarkdown(text));
 }
 
+function addPhoto(src) {
+  const el = Photos.bubble(src);
+  $("messages").append(el);
+  el.scrollIntoView({ block: "end" });
+}
+
 function add(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -218,6 +224,7 @@ async function openThread(id) {
   for (const item of thread.items) {
     if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input, item.can_decide);
     else if (item.role === "tool") toolLine(item.name, item.status);
+    else if (item.image_id) addPhoto(`/api/images/${item.image_id}`);
     else if (item.role === "assistant") reply(item.text);
     else add(`bubble ${item.role}`, item.text);
   }
@@ -229,6 +236,7 @@ function newChat() {
   $("title").textContent = "New chat";
   $("messages").replaceChildren();
   $("app").classList.remove("menu-open");
+  Photos.clear();
   loadThreads();
   $("text").focus();
 }
@@ -268,16 +276,20 @@ $("logout").onclick = async (e) => {
 $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const text = $("text").value.trim();
-  if (!text || busy) return;
+  if ((!text && !Photos.count()) || busy) return;
   $("text").value = "";
-  add("bubble user", text);
-  await run("/api/chat", { thread_id: threadId, text });
+  const photos = Photos.take();
+  for (const photo of photos) addPhoto(photo.url);
+  if (text) add("bubble user", text);
+  const images = photos.map(({ media_type, data }) => ({ media_type, data }));
+  await run("/api/chat", { thread_id: threadId, text, images });
 };
 
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 $("new-chat").onclick = newChat;
+Photos.init((message) => add("notice", message));
 $("menu").onclick = () => $("app").classList.toggle("menu-open");
 
 (async () => {

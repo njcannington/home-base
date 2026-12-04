@@ -1,6 +1,6 @@
 """Everything saved: users, login sessions, threads (conversations), their
 messages, tool calls waiting on approval, the routing log, the grocery
-list, the pantry, the family's go-to meals, Publix deals the family found,
+list, the pantry, photos sent in chats, the family's go-to meals, Publix deals the family found,
 the weekly dinner plan and votes, a day's Kroger sales,
 the phones, iPads and watches that get Sidney's notifications, and the
 check-ins Sidney sends on a schedule.
@@ -99,10 +99,25 @@ CREATE TABLE IF NOT EXISTS store_deals (
     created_at REAL NOT NULL,
     PRIMARY KEY (store, item)
 );
--- What's already at home, so the meal plan doesn't buy it again.
+-- What's already at home, so the meal plan doesn't buy it again. Filled
+-- by hand ("we have rice") or from a photo of the pantry or fridge.
 CREATE TABLE IF NOT EXISTS pantry_items (
     name TEXT PRIMARY KEY COLLATE NOCASE,
+    quantity TEXT,               -- rough: "2 cans", "half a bag", "low"
+    location TEXT,               -- where it is: pantry, fridge, freezer...
+    last_seen TEXT,              -- YYYY-MM-DD it was last said or seen to be there
     added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL
+);
+-- Photos sent in a chat. Messages point at them by id ({"type": "image",
+-- "image_id": 3}); agent.py swaps the photo in when it calls a model.
+CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    media_type TEXT NOT NULL,    -- image/jpeg | image/png | image/webp | image/gif
+    data BLOB NOT NULL,
     created_at REAL NOT NULL
 );
 -- Meals the family already likes, with what's in them and how to make
@@ -214,6 +229,11 @@ class Store:
             columns = [r["name"] for r in db.execute("PRAGMA table_info(messages)")]
             if "hidden" not in columns:  # databases made before check-ins
                 db.execute("ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+            columns = [r["name"] for r in db.execute("PRAGMA table_info(pantry_items)")]
+            for column in ("quantity", "location", "last_seen", "updated_at"):
+                if column not in columns:  # made when the pantry was only names
+                    kind = "REAL" if column == "updated_at" else "TEXT"
+                    db.execute(f"ALTER TABLE pantry_items ADD COLUMN {column} {kind}")
 
     def _db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -599,16 +619,69 @@ class Store:
             db.execute("DELETE FROM grocery_items")
 
 
+    # --- photos -------------------------------------------------------------------
+
+    def add_image(self, thread_id, user_id, media_type, data):
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT INTO images (thread_id, user_id, media_type, data, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (thread_id, user_id, media_type, sqlite3.Binary(data), time.time()))
+            return cur.lastrowid
+
+    def get_image(self, image_id, user_id=None):
+        """{"id", "thread_id", "media_type", "data"}, or None. With user_id,
+        only a photo in that user's own conversation."""
+        sql = ("SELECT i.id, i.thread_id, i.media_type, i.data FROM images i "
+               "JOIN threads t ON t.id = i.thread_id WHERE i.id = ?")
+        args = [image_id]
+        if user_id is not None:
+            sql += " AND t.user_id = ?"
+            args.append(user_id)
+        with self._db() as db:
+            row = db.execute(sql, args).fetchone()
+        if not row:
+            return None
+        image = dict(row)
+        image["data"] = bytes(image["data"])
+        return image
+
     # --- pantry (what's already at home) -------------------------------------------
 
     def add_pantry(self, name, user_id):
         """Returns True if it was already there."""
+        return self.save_pantry(name, user_id)
+
+    def save_pantry(self, name, user_id, quantity=None, location=None, seen_on=None):
+        """Add an item, or update the one with this name. Quantity, location
+        and last-seen date are kept as they were when left out. Returns True
+        if it was already there."""
+        now = time.time()
         with self._db() as db:
-            cur = db.execute(
-                "INSERT OR IGNORE INTO pantry_items (name, added_by, created_at) VALUES (?, ?, ?)",
-                (name, user_id, time.time()),
-            )
-            return cur.rowcount == 0
+            existed = db.execute("SELECT 1 FROM pantry_items WHERE name = ?",
+                                 (name,)).fetchone() is not None
+            db.execute(
+                "INSERT INTO pantry_items (name, quantity, location, last_seen, added_by, "
+                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET "
+                "quantity = COALESCE(excluded.quantity, quantity), "
+                "location = COALESCE(excluded.location, location), "
+                "last_seen = COALESCE(excluded.last_seen, last_seen), "
+                "updated_at = excluded.updated_at",
+                (name, quantity, location, seen_on, user_id, now, now))
+            return existed
+
+    def pantry_items(self, location=None):
+        """Everything in the pantry as dicts (name, quantity, location,
+        last_seen), by location then name. With location, only that spot."""
+        sql = "SELECT name, quantity, location, last_seen FROM pantry_items"
+        args = []
+        if location is not None:
+            sql += " WHERE location = ? COLLATE NOCASE"
+            args.append(location)
+        sql += " ORDER BY COALESCE(location, ''), name"
+        with self._db() as db:
+            return [dict(r) for r in db.execute(sql, args)]
 
     def remove_pantry(self, name):
         with self._db() as db:

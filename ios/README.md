@@ -47,6 +47,11 @@ notifications, the Apple push key (step 6).
    `.venv/bin/python -m app.push status` should now list your iPhone, and
    `.venv/bin/python -m app.push test Nic "Hi"` should buzz it.
 
+Photos: the camera button next to the message box takes a photo or picks
+up to 4 from the library. The first time you take one, iOS asks to use the
+camera (the wording is `NSCameraUsageDescription` in `project.yml`). The
+watch shows a photo as "Photo" but can't send one.
+
 Run `xcodegen` again whenever you add a Swift file or change
 `project.yml`. The generated `HomeBase.xcodeproj`, `Info.plist` and
 entitlements files aren't committed; `project.yml` is the source.

@@ -164,6 +164,13 @@ struct WatchBubble: View {
                 .padding(6)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .background(Color.accentColor.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+        case .photo:
+            // Photos are sent from the phone or iPad; the watch just notes one.
+            Label("Photo", systemImage: "photo")
+                .font(.footnote)
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .background(Color.accentColor.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
         case .sidney(let text):
             Text((try? AttributedString(
                 markdown: text,

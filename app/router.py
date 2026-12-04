@@ -18,6 +18,10 @@ or run, and the same step is asked of the next model down models.toml.
 
 A turn that resumes after an approval reuses the model the turn was on.
 
+A message with a photo is only routed among models that read photos
+(`images = true` in models.toml), skips the rules, and only moves up to
+models that read photos.
+
 Routing only chooses the model. Every tool call still goes through
 guards.py the same way, whichever model asked for it.
 
@@ -48,9 +52,11 @@ def schema(names):
     }
 
 
-def prompt(catalog):
-    """The router prompt, listing the usable models (cheapest first)."""
-    lines = "\n".join(f"- {m.name}: {m.use_for}" for m in catalog.models)
+def prompt(catalog, names=None):
+    """The router prompt, listing the usable models (cheapest first), or
+    only `names` when given."""
+    lines = "\n".join(f"- {m.name}: {m.use_for}" for m in catalog.models
+                      if names is None or m.name in names)
     return PROMPT.replace("{models}", lines)
 
 CONTEXT_MESSAGES = 6     # earlier messages the router sees
@@ -103,35 +109,42 @@ class Router:
         self.model = model
         self.catalog = model.catalog
 
-    def pick(self, history, text):
+    def pick(self, history, text, photos=0):
         """Choose a model for a new message. `history` is the thread so far,
-        without the new message."""
-        reason = by_rules(text)
+        without the new message. With `photos`, only models that read
+        photos (models.toml `images = true`) are picked."""
+        cat = self.catalog
+        names = cat.names(images=bool(photos))
+        # Reading a photo is never an "obvious small job", so photos skip the rules.
+        reason = not photos and by_rules(text)
         if reason:
-            return Pick(self.catalog.rules, "rule", reason)
-        if not self.catalog.router:
-            return Pick(self.catalog.fallback, "fallback", "router model's key isn't set")
-        names = self.catalog.names()
+            return Pick(cat.rules, "rule", reason)
+        fallback = cat.for_images(cat.fallback) if photos else cat.fallback
+        if not cat.router:
+            return Pick(fallback, "fallback", "router model's key isn't set")
         try:
-            answer = self.model.route(prompt(self.catalog), router_input(history, text),
+            answer = self.model.route(prompt(cat, names), router_input(history, text, photos),
                                       schema(names))
             name = answer["model"]
             if name not in names:
                 raise ValueError(f"unknown model {name!r}")
             return Pick(name, "router", str(answer.get("reason", ""))[:200])
         except Exception as err:  # the router must never stop a chat
-            return Pick(self.catalog.fallback, "fallback", f"router failed: {err}"[:200])
+            return Pick(fallback, "fallback", f"router failed: {err}"[:200])
 
     def resume(self, name):
         """The model to pick a turn back up on after an approval."""
         return name if self.catalog.get(name) else self.catalog.fallback
 
-    def next_up(self, name):
-        return self.catalog.next_after(name)
+    def next_up(self, name, photos=False):
+        return self.catalog.next_after(name, images=photos)
 
 
-def router_input(history, text):
+def router_input(history, text, photos=0):
     """The new message, with a little of the conversation before it."""
+    if photos:
+        sent = f"[{photos} photo{'s' if photos > 1 else ''} attached]"
+        text = f"{sent} {text}".strip()
     lines = []
     for message in history[-CONTEXT_MESSAGES:]:
         said = _text_of(message["content"])
