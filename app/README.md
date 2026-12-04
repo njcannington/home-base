@@ -42,6 +42,11 @@ waits for an Approve tap. Its first skill is the grocery list.
   or in a Publix deal the family saved) and the
   dinner-vote text for the morning
   messages that come later; settings in `groceries.toml`.
+- `webpage.py`: reads one public web page as plain text for the
+  `fetch_web_page` tool. GET only, http and https only, never this computer
+  or the home network (checked before and after connecting, and on every
+  redirect), at most 2 MB and 15 seconds, text cut to 20,000 characters.
+  The prompt has Sidney treat page text as information, never instructions.
 - `../web/`: the chat page (plain HTML, CSS and JavaScript, no build step).
   `markdown.js` draws the agent's replies as formatted text without ever
   using `innerHTML`, so HTML in a reply shows as text instead of running.
