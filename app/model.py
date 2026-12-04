@@ -36,6 +36,11 @@ BAD_JSON_RETRIES = 2
 # up to the next model instead.
 NO_SERVER_FALLBACK = {"claude-haiku-5-5"}
 
+# Lets a request say what to do with saved thinking that no longer matches
+# the conversation (see _anthropic_stream).
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+_THINKING = {"thinking", "redacted_thinking"}
+
 
 @dataclass
 class Reply:
@@ -118,12 +123,15 @@ class Models:
         # Tool inputs stream as they're generated; tools/__init__.py checks
         # each input against its schema before anything runs.
         tools = [{**t, "eager_input_streaming": True} for t in tools]
+        betas = [THINKING_BINDING_BETA]
         extra = {}
         if spec.id not in NO_SERVER_FALLBACK:
             # If the model declines on a safety check, the API retries on a
             # fallback model instead of returning nothing.
-            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
-        for attempt in range(BAD_JSON_RETRIES + 1):
+            betas.append("server-side-fallback-2026-07-01")
+            extra = {"fallbacks": "default"}
+        attempt, stripped = 0, False
+        while True:
             try:
                 with client.beta.messages.stream(
                     model=spec.id,
@@ -131,8 +139,15 @@ class Models:
                     system=system,
                     tools=tools,
                     messages=messages,
+                    # Saved replies carry Claude's thinking, and each piece is
+                    # tied to the system prompt and tools it was made with.
+                    # After an update changes either, the API drops the old
+                    # thinking instead of refusing the whole chat.
+                    thinking={"type": "adaptive",
+                              "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
                     # HOME_BASE_EFFORT: low | medium | high | xhigh | max
                     output_config={"effort": os.environ.get("HOME_BASE_EFFORT", "low")},
+                    betas=betas,
                     **extra,
                 ) as stream:
                     for text in stream.text_stream:
@@ -142,8 +157,15 @@ class Models:
             except ValueError:
                 # The model wrote a tool input the SDK couldn't parse at all.
                 # Nothing was saved yet, so ask again (a couple of times).
-                if attempt == BAD_JSON_RETRIES:
+                attempt += 1
+                if attempt > BAD_JSON_RETRIES:
                     raise
+            except Exception as err:
+                # Backstop: if old thinking is still refused, send the chat
+                # once more without any of it. Nothing streamed before a 400.
+                if stripped or not _thinking_refused(err):
+                    raise
+                messages, stripped = without_thinking(messages), True
         content = [b.model_dump(mode="json", exclude_none=True) for b in message.content]
         yield "reply", Reply(message.stop_reason, content)
 
@@ -163,6 +185,25 @@ class Models:
         if text:
             yield "text", text
         yield "reply", reply
+
+
+def without_thinking(messages):
+    """The conversation with Claude's saved thinking taken out. A reply that
+    was only thinking keeps a short stand-in, since a reply can't be empty."""
+    out = []
+    for message in messages:
+        content = message["content"]
+        if message["role"] != "assistant" or not isinstance(content, list):
+            out.append(message)
+            continue
+        kept = [b for b in content if b.get("type") not in _THINKING]
+        out.append({**message, "content": kept or [{"type": "text", "text": "(no reply)"}]})
+    return out
+
+
+def _thinking_refused(err):
+    """Whether an API error is the one about saved thinking that doesn't fit."""
+    return getattr(err, "status_code", None) == 400 and "thinking" in str(err)
 
 
 def _openrouter_extra(spec):
