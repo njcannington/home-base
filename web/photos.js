@@ -9,6 +9,7 @@ const Photos = (() => {
   const LONG_SIDE = 1568;
   const MAX = 4;            // per message; the server says the same
   let pending = [];         // [{ media_type, data (base64), url (for showing) }]
+  let loading = 0;          // photos still being shrunk, shown as blank tiles
 
   const tray = () => document.getElementById("photo-tray");
 
@@ -34,8 +35,13 @@ const Photos = (() => {
   }
 
   function drawTray() {
-    tray().hidden = pending.length === 0;
-    tray().replaceChildren(...pending.map((photo, i) => {
+    const count = document.getElementById("photo-count");
+    count.hidden = pending.length === 0;
+    count.textContent = pending.length;
+    document.getElementById("attach").title =
+      pending.length ? `${pending.length} photo${pending.length > 1 ? "s" : ""} added` : "Add a photo";
+    tray().hidden = pending.length + loading === 0;
+    const tiles = pending.map((photo, i) => {
       const chip = document.createElement("div");
       chip.className = "photo-chip";
       const img = document.createElement("img");
@@ -48,15 +54,27 @@ const Photos = (() => {
       remove.onclick = () => { pending.splice(i, 1); drawTray(); };
       chip.append(img, remove);
       return chip;
-    }));
+    });
+    for (let i = 0; i < loading; i++) {
+      const tile = document.createElement("div");
+      tile.className = "photo-chip loading";
+      tile.setAttribute("aria-label", "Adding photo");
+      tiles.push(tile);
+    }
+    tray().replaceChildren(...tiles);
   }
 
   async function add(files, onError) {
-    for (const file of files) {
-      if (pending.length >= MAX) { onError(`Send up to ${MAX} photos at a time.`); break; }
-      try { pending.push(await shrink(file)); } catch (err) { onError(err.message); }
-    }
+    const room = MAX - pending.length;
+    if (files.length > room) onError(`Send up to ${MAX} photos at a time.`);
+    files = files.slice(0, Math.max(room, 0));
+    loading = files.length;
     drawTray();
+    for (const file of files) {
+      try { pending.push(await shrink(file)); } catch (err) { onError(err.message); }
+      loading--;
+      drawTray();
+    }
   }
 
   // A sent or saved photo in the conversation, on the person's side.
@@ -80,6 +98,7 @@ const Photos = (() => {
       };
     },
     count: () => pending.length,
+    loading: () => loading > 0,
     // The photos to send, and empty the tray.
     take() {
       const taken = pending;

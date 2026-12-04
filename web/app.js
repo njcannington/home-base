@@ -365,6 +365,7 @@ $("composer").onsubmit = async (e) => {
   e.preventDefault();
   const text = $("text").value.trim();
   if ((!text && !Photos.count()) || busy) return;
+  if (Photos.loading()) { add("notice", "One moment, your photo is still being added."); return; }
   $("text").value = "";
   growBox();
   await send(text, Photos.take());

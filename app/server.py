@@ -95,7 +95,7 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         return wrapped
 
     async def index(request):
-        return FileResponse(WEB / "index.html")
+        return FileResponse(WEB / "index.html", headers=FRESH)
 
     async def login(request):
         body = await read_json(request)
@@ -255,7 +255,7 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         Route("/api/approvals/{call_id:int}", approval, methods=["POST"]),
         Route("/api/devices", add_device, methods=["POST"]),
         Route("/api/devices/{token}", remove_device, methods=["DELETE"]),
-        Mount("/static", StaticFiles(directory=WEB), name="static"),
+        Mount("/static", FreshStaticFiles(directory=WEB), name="static"),
     ])
     app.state.scheduler = scheduler
     return app
@@ -287,6 +287,19 @@ async def stream(events):
 
     return StreamingResponse(iterate_in_threadpool(lines()), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache"})
+
+
+# The page and its scripts are checked with the server on every load (a quick
+# "not modified" when nothing changed), so a phone never mixes a new page
+# with an old script after an update.
+FRESH = {"Cache-Control": "no-cache"}
+
+
+class FreshStaticFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(FRESH)
+        return response
 
 
 def _sse(event):

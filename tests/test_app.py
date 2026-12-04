@@ -366,6 +366,8 @@ class AnthropicStreamTest(unittest.TestCase):
         self.assertEqual(out[2][1], Reply("end_turn", [{"type": "text", "text": "Hello"}]))
         self.assertEqual(sent["model"], "large-model")
         self.assertEqual(sent["fallbacks"], "default")
+        self.assertIn("thinking-binding-controls-2026-08-01", sent["betas"])
+        self.assertEqual(sent["thinking"]["block_binding"], {"prefix_mismatch_behavior": "drop_block"})
         self.assertTrue(all(t["eager_input_streaming"] for t in sent["tools"]))
 
 
@@ -388,6 +390,11 @@ class ServerTest(Base):
     def test_page_loads(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertEqual(self.client.get("/static/app.js").status_code, 200)
+
+    def test_page_and_scripts_are_checked_for_updates(self):
+        # A phone must not keep an old script after an update.
+        for path in ("/", "/static/app.js", "/static/photos.js"):
+            self.assertEqual(self.client.get(path).headers["cache-control"], "no-cache", path)
 
     def test_chat_approve_and_reopen(self):
         self.assertEqual(self.login().status_code, 200)
