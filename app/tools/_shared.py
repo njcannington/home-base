@@ -35,3 +35,24 @@ def number_list(value, name):
     if not all(isinstance(n, int) and not isinstance(n, bool) for n in value):
         raise ValueError(f"{name} must be whole numbers")
     return value
+
+
+def sales(ctx):
+    """Today's Kroger sales: groceries.toml's sale_terms plus the main
+    ingredients of the go-to meals (meals.watch_terms). Searched once a day;
+    a go-to meal added later in the day only searches what's new."""
+    client = kroger(ctx)
+    day = today(ctx).isoformat()
+    sale_terms = meals.load_settings()["sale_terms"]
+    wanted = sale_terms + meals.watch_terms(ctx.store.list_go_to_meals(), sale_terms)
+    saved = ctx.store.cached_sales(day, client.location_id) or {"terms": [], "items": []}
+    searched = {t.lower() for t in saved["terms"]}
+    missing = list(dict.fromkeys(t for t in wanted if t.lower() not in searched))
+    if not missing:
+        return saved["items"]
+    found = {i["product_id"]: i for i in saved["items"]}
+    for item in client.sales(missing):
+        found.setdefault(item["product_id"], item)
+    items = sorted(found.values(), key=lambda i: (-i["percent_off"], i["name"]))
+    ctx.store.save_sales(day, client.location_id, saved["terms"] + missing, items)
+    return items

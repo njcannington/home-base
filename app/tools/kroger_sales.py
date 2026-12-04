@@ -1,6 +1,5 @@
 import json
 
-from .. import meals
 from . import _shared
 
 NAME = "kroger_sales"
@@ -18,12 +17,8 @@ SHOW = 40   # most sale items returned, to keep the reply small
 
 
 def run(ctx, look_for=""):
-    client = _shared.kroger(ctx)
     day = _shared.today(ctx).isoformat()
-    items = ctx.store.cached_sales(day, client.location_id)
-    if items is None:
-        items = client.sales(meals.load_settings()["sale_terms"])
-        ctx.store.save_sales(day, client.location_id, items)
+    items = _shared.sales(ctx)
     if look_for.strip():
         word = look_for.strip().lower()
         items = [i for i in items if word in i["name"].lower() or word in i["term"].lower()]
