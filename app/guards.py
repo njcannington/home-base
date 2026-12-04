@@ -17,6 +17,9 @@ NEEDS_APPROVAL = "needs_approval"
 ACCESS = {
     # Shows the person a pick-from-a-list form; changes nothing.
     "offer_choices": READ,
+    # Reads one public web page (app/webpage.py): GET only, no sign-in, and
+    # never this computer or the home network.
+    "fetch_web_page": READ,
     "list_groceries": READ,
     "add_grocery_item": SAFE,
     "remove_grocery_item": SAFE,
