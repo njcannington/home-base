@@ -1,8 +1,8 @@
-"""Check-ins: messages Sidney sends someone first, on a schedule.
+"""Check-ins: messages SidneyBot sends someone first, on a schedule.
 
 Each check-in belongs to one person and has a time, the days it runs and
-what Sidney should write ("say good morning and tell me what's for
-dinner"). When one is due, Sidney writes it in a new thread (agent.check_in)
+what SidneyBot should write ("say good morning and tell me what's for
+dinner"). When one is due, SidneyBot writes it in a new thread (agent.check_in)
 and the person gets a notification that opens it.
 
 The scheduler runs inside the web app (server.py starts it), waking every
@@ -12,7 +12,7 @@ at the time, it still goes out when it's back, as long as that's within
 two hours; later than that it waits for the next day, so nobody gets a
 "good morning" at dinner time.
 
-Set them up with Sidney ("send me a brief every weekday at 7") or here:
+Set them up with SidneyBot ("send me a brief every weekday at 7") or here:
 
     python -m app.scheduler list
     python -m app.scheduler add Nic "Morning brief" 7:00 weekdays

@@ -35,7 +35,7 @@ class FakeNotifier:
     def __init__(self):
         self.sent = []
 
-    def notify(self, user_id, body, title="Sidney", data=None, category=None):
+    def notify(self, user_id, body, title="SidneyBot", data=None, category=None):
         self.sent.append({"user_id": user_id, "body": body, "title": title, "data": data,
                           "category": category})
         return 1
@@ -116,11 +116,11 @@ class SchedulerTest(Base):
 
         self.assertEqual(message, "Morning, Nic! The dinner vote is open.")
         self.assertEqual(self.notifier.sent, [{
-            "user_id": self.nic["id"], "body": message, "title": "Sidney",
+            "user_id": self.nic["id"], "body": message, "title": "SidneyBot",
             "data": {"thread_id": thread_id}, "category": None}])
         thread = self.store.get_thread(thread_id, self.nic["id"])
         self.assertEqual(thread["title"], "Morning brief · Thu Dec 3")
-        # The model saw the instructions; the person sees only Sidney's message.
+        # The model saw the instructions; the person sees only SidneyBot's message.
         sent = self.model.calls[0]["messages"][0]["content"][0]["text"]
         self.assertIn("Say good morning.", sent)
         self.assertIn("Thursday December 3, 7:01 AM", sent)
@@ -208,7 +208,7 @@ class APNsTest(Base):
         self.assertEqual(watch.headers["apns-topic"], "com.example.homebase.watchkitapp")
         self.assertEqual(phone.headers["apns-push-type"], "alert")
         self.assertEqual(json.loads(phone.content), {
-            "aps": {"alert": {"title": "Sidney", "body": "Hi"}, "sound": "default",
+            "aps": {"alert": {"title": "SidneyBot", "body": "Hi"}, "sound": "default",
                     "thread-id": "thread-4"},
             "thread_id": 4})
 
@@ -335,7 +335,7 @@ class AppServerTest(Base):
         events_of(self.client.post(f"/api/approvals/{call_id}", json={"approve": True},
                                    headers=nic))
         self.assertEqual(self.notifier.sent, [{
-            "user_id": self.hudson["id"], "body": "Cleared it.", "title": "Sidney",
+            "user_id": self.hudson["id"], "body": "Cleared it.", "title": "SidneyBot",
             "data": {"thread_id": thread_id}, "category": None}])
 
     def test_parents_own_requests_notify_nobody(self):

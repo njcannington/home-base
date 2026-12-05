@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// Makes a photo small enough to send: about 1600 points on the long side,
-/// as a JPEG. That's as much as Sidney's model looks at anyway, and it keeps
+/// as a JPEG. That's as much as SidneyBot's model looks at anyway, and it keeps
 /// the upload quick over Tailscale. (The server takes up to 5 MB a photo.)
 enum PhotoShrinker {
     static let longSide: CGFloat = 1568

@@ -1,7 +1,7 @@
 # Home Base for iPhone, iPad and Apple Watch
 
-A SwiftUI app for talking to Sidney: sign in as yourself, chat, approve
-requests, and get Sidney's notifications (check-ins, a kid's request
+A SwiftUI app for talking to SidneyBot: sign in as yourself, chat, approve
+requests, and get SidneyBot's notifications (check-ins, a kid's request
 waiting for your OK). One project builds the iPhone/iPad app and a watch
 app that runs on its own.
 
@@ -88,7 +88,7 @@ Two things to know:
   the watch anywhere. But opening a chat or replying needs the server,
   and Apple Watch can't run Tailscale. Until the server is reachable
   outside Tailscale (Tailscale Funnel, or a hosted server later), the
-  watch shows Sidney's notifications but can't load chats.
+  watch shows SidneyBot's notifications but can't load chats.
 
 ## How the code is laid out (a map for learning Swift)
 

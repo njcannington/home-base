@@ -9,7 +9,7 @@ struct Bubble: Identifiable, Equatable {
         /// or its id on the server when the conversation was reopened.
         case photo(imageID: Int?, data: Data?)
         case sidney(String)
-        /// A tool Sidney used. status: done | error | pending | approved | declined
+        /// A tool SidneyBot used. status: done | error | pending | approved | declined
         case tool(callID: Int?, name: String, input: String, status: String, canDecide: Bool)
     }
 
@@ -33,7 +33,7 @@ final class ChatModel {
     /// Called once a new conversation has an id, so the list can refresh.
     var onThreadStarted: ((Int) -> Void)?
 
-    /// Where Sidney's reply is being written as it streams in.
+    /// Where SidneyBot's reply is being written as it streams in.
     private var replyIndex: Int?
 
     init(threadID: Int?) {

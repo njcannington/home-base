@@ -1,4 +1,4 @@
-"""Saved thinking in old chats: an update that changes Sidney's instructions
+"""Saved thinking in old chats: an update that changes SidneyBot's instructions
 or tools must not break chats that were saved before it."""
 
 import json

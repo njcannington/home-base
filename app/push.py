@@ -2,7 +2,7 @@
 push service (APNs).
 
     python -m app.push status                  # is push set up? who has devices?
-    python -m app.push test Nic "Hi from Sidney"
+    python -m app.push test Nic "Hi from SidneyBot"
 
 How it works: the Swift app asks Apple for a push token, then sends it to
 POST /api/devices (see server.py), which saves it for whoever is signed in.
@@ -132,7 +132,7 @@ class Notifier:
             apns = None
         return cls(store, apns)
 
-    def notify(self, user_id, body, title="Sidney", data=None, category=None):
+    def notify(self, user_id, body, title="SidneyBot", data=None, category=None):
         """Send to all of a person's devices. Returns how many took it.
         `data` rides along for the app (e.g. {"thread_id": 7}) to open the
         right screen when it's tapped. `category` picks the buttons the app
@@ -171,7 +171,7 @@ def build_payload(title, body, data=None, category=None):
 
 
 def preview(text, limit=BODY_CHARS):
-    """Sidney's reply as one short plain line: markdown marks out, cut at
+    """SidneyBot's reply as one short plain line: markdown marks out, cut at
     a word near the limit."""
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)      # [words](link) -> words
     text = re.sub(r"[*_`#>]+", "", text)

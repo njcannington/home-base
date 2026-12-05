@@ -46,7 +46,7 @@ struct ThreadDetail: Decodable {
 }
 
 /// One line of a saved conversation: a text bubble (role "user" or
-/// "assistant"), a photo someone sent (`imageId`), or a tool Sidney used
+/// "assistant"), a photo someone sent (`imageId`), or a tool SidneyBot used
 /// (role "tool"). Optionals (`?`) are the fields only some items have.
 struct ThreadItem: Decodable {
     let role: String
@@ -120,7 +120,7 @@ enum JSONValue: Decodable, Hashable {
 /// turns each into a case you can `switch` over.
 enum ChatEvent: Decodable {
     case thread(id: Int)                       // a new conversation was started
-    case text(String)                          // a piece of Sidney's reply
+    case text(String)                          // a piece of SidneyBot's reply
     case tool(callId: Int, name: String, status: String)
     case approval(callId: Int, name: String, input: JSONValue, canDecide: Bool)
     case waiting                               // paused until someone approves

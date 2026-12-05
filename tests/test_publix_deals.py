@@ -1,4 +1,4 @@
-"""Offline tests for Publix deals the family finds and tells Sidney about,
+"""Offline tests for Publix deals the family finds and tells SidneyBot about,
 and how the dinner plan and the grocery list use them.
 
     python3 -m unittest tests.test_publix_deals

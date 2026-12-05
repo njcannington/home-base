@@ -42,7 +42,7 @@ struct MainView: View {
             .overlay {
                 if threads.isEmpty && errorText == nil {
                     ContentUnavailableView("No chats yet", systemImage: "bubble.left.and.bubble.right",
-                                           description: Text("Tap the pencil to talk to Sidney."))
+                                           description: Text("Tap the pencil to talk to SidneyBot."))
                 }
             }
             .toolbar {

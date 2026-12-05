@@ -4,7 +4,7 @@ asked for:
 
 {instructions}
 
-Write the message {name} will see on their phone, iPad or watch, as Sidney.
+Write the message {name} will see on their phone, iPad or watch, as SidneyBot.
 Open with the part that matters most, since the notification shows only
 the first line or two. Keep it short and friendly, like a text.
 

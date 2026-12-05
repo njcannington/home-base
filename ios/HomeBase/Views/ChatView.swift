@@ -1,7 +1,7 @@
 import PhotosUI
 import SwiftUI
 
-/// One conversation with Sidney: the bubbles, approvals, and a box to type
+/// One conversation with SidneyBot: the bubbles, approvals, and a box to type
 /// in, with a photo button (camera or photo library).
 struct ChatView: View {
     @Environment(AppModel.self) private var app
@@ -114,7 +114,7 @@ struct ChatView: View {
 
     @ViewBuilder
     private var textAndSend: some View {
-        TextField("Message Sidney", text: $draft, axis: .vertical)
+        TextField("Message SidneyBot", text: $draft, axis: .vertical)
             .lineLimit(1...5)
             .focused($typing)
             .padding(.horizontal, 12)
@@ -136,7 +136,7 @@ struct ChatView: View {
     }
 }
 
-/// Sidney's face, from the asset catalog.
+/// SidneyBot's face, from the asset catalog.
 struct SidneyAvatar: View {
     var size: CGFloat = 32
 
@@ -226,7 +226,7 @@ struct BubbleView: View {
         "done": "done", "approved": "approved", "declined": "declined", "error": "didn't work",
     ]
 
-    /// Sidney writes in Markdown. This shows **bold**, *italics* and links,
+    /// SidneyBot writes in Markdown. This shows **bold**, *italics* and links,
     /// and keeps line breaks; anything it can't read shows as plain text.
     private func markdown(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(

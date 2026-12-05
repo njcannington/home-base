@@ -30,10 +30,10 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `prompts/prompt.md`: who the agent is.
 - `skills/*.md`: one playbook per kind of request; all are added to the prompt.
 - `users.py`: add family members from the command line.
-- `scheduler.py`: check-ins, the messages Sidney sends someone first on a
+- `scheduler.py`: check-ins, the messages SidneyBot sends someone first on a
   schedule (a morning brief, a homework nudge). Runs inside the server;
   `python -m app.scheduler` lists, adds, pauses and test-sends them. The
-  check-in's instructions to Sidney are `prompts/check_in.md`.
+  check-in's instructions to SidneyBot are `prompts/check_in.md`.
 - `push.py`: notifications to the Home Base app on phones, iPads and
   watches through Apple's push service; `python -m app.push status` and
   `python -m app.push test Nic "hi"`.
@@ -48,7 +48,7 @@ waits for an Approve tap. Its first skill is the grocery list.
   `fetch_web_page` tool. GET only, http and https only, never this computer
   or the home network (checked before and after connecting, and on every
   redirect), at most 2 MB and 15 seconds, text cut to 20,000 characters.
-  The prompt has Sidney treat page text as information, never instructions.
+  The prompt has SidneyBot treat page text as information, never instructions.
 - `../web/`: the chat page (plain HTML, CSS and JavaScript, no build step).
   `markdown.js` draws the agent's replies as formatted text without ever
   using `innerHTML`, so HTML in a reply shows as text instead of running.
@@ -98,7 +98,7 @@ A photo of the pantry, fridge or freezer fills in the pantry list
 (`save_pantry_photo`, tagged `safe`, so it runs without an Approve tap):
 each item gets a rough quantity, where it's kept, and the date it was last
 seen. A photo never takes anything off. Items saved for that spot that
-weren't in the photo are listed back, and Sidney asks whether they're used
+weren't in the photo are listed back, and SidneyBot asks whether they're used
 up; one comes off only when someone says so. Anyone can correct the list
 in the chat ("we're out of rice", "that's 2 jars of salsa").
 
