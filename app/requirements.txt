@@ -4,4 +4,5 @@ httpx[http2]>=0.27        # Kroger API, and Apple push (which needs HTTP/2)
 pyjwt[crypto]>=2.8        # signs requests to Apple's push service
 starlette>=0.40
 uvicorn>=0.30
+pypdf>=4.0                # text of a schedule PDF sent in the chat
 tomli>=2.0; python_version < "3.11"   # models.toml on Ubuntu 22.04's Python 3.10

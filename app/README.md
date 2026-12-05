@@ -21,11 +21,22 @@ waits for an Approve tap. Its first skill is the grocery list.
 - `routes.py`: shows the routing log.
 - `guards.py`: each tool tagged `read`, `safe` or `needs_approval`; call
   limits; the input screen.
-- `store.py`: SQLite: users, login sessions, threads, messages, photos sent
-  in chats, tool calls waiting on approval, the grocery list, the pantry,
-  devices that get notifications, and check-ins.
+- `store.py`: SQLite: users, login sessions, threads, messages, photos and
+  files sent in chats, tool calls waiting on approval, the grocery list, the
+  pantry, devices that get notifications, check-ins, the family's teams and
+  the family calendar.
 - `images.py`: photos sent with a message: checks them (kind, size, up to
   4) and hands them to a model that reads photos (see "Photos").
+- `attachments.py`: files sent with a message (PDF, CSV, plain text):
+  checks them, pulls out their text once, and tells the model a file is
+  there and which tool reads it (see "Schedules and the calendar").
+- `schedule_import.py`: reads a league schedule's table of games and keeps
+  one team's, marked home or away.
+- `family_calendar.py`: the family calendar: adds events (skipping ones
+  already there), lists them, and asks the homework skill for due dates
+  through `homework_due`.
+- `gcal.py`: writes events to Google Calendar through a service account;
+  `python -m app.gcal check`.
 - `tools/`: one file per tool (the function plus its description and schema).
 - `prompts/prompt.md`: who the agent is.
 - `skills/*.md`: one playbook per kind of request; all are added to the prompt.
@@ -75,7 +86,7 @@ an approval.
 
 Tests run offline with a stand-in model, no key needed:
 
-    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push tests.test_photos
+    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push tests.test_photos tests.test_calendar
 
 The markdown renderer has its own tests (Node 18 or newer):
 
@@ -102,6 +113,36 @@ weren't in the photo are listed back, and Sidney asks whether they're used
 up; one comes off only when someone says so. Anyone can correct the list
 in the chat ("we're out of rice", "that's 2 jars of salsa").
 
+## Schedules and the calendar
+
+The 📷 button also takes a PDF, CSV or text file (up to 2 a message, 10 MB
+each). Its text is read on the server when it arrives (`pypdf` keeps a
+PDF's columns apart) and saved with the chat; the model only sees a line
+saying a file is there, and reads it through `read_schedule_file`.
+
+For a league schedule, `read_schedule_file` finds the table of games
+(date, time, visitor at home, location), keeps one team's games and
+turns them into hour-long events titled like
+"Sam basketball: Owls vs Foxes (home)". Which team is the family's comes
+from the message or from `save_team`, so after the first time nobody is
+asked. A file with no table it can read comes back as text for the model
+to read, and a photo of a schedule goes to a model that reads photos;
+either way the model makes the events itself.
+
+`add_calendar_events` needs a parent's Approve, since it writes to the
+family's Google Calendar. Events are kept in the store too, so the
+morning message and "what's on this week?" work without Google. Each game
+has a key (team, day, opponent), so a newer schedule that moves a game
+updates it instead of adding it twice, and a game already on Google
+Calendar at the same time with both teams in its title (typed in by hand,
+say) is linked to rather than copied. Set up Google in `docs/setup.md`;
+without it (`HOME_BASE_CALENDAR` empty) the calendar is Sidney's alone.
+
+Homework stays with the homework skill. `list_calendar` asks it for due
+dates through `family_calendar.homework_due`, which calls
+`app.homework.due_between(store, first_day, last_day, who)` when that
+exists and shows nothing until then.
+
 ## How approvals work
 
 When the model asks for a tool tagged `needs_approval`, the call is saved
@@ -111,8 +152,9 @@ the result to the conversation and resumes the turn, even from a different
 request or after a restart. Declining tells the model it wasn't done. If you
 send a new message instead, waiting calls are declined.
 
-Right now only `clear_groceries` needs approval; adding and removing items
-run straight away.
+`clear_groceries`, `remove_go_to_meal`, `add_calendar_events` and
+`remove_calendar_event` need approval; adding and removing list items run
+straight away.
 
 Parents approve their own requests. A kid's request waits for any parent:
 it shows under "Waiting for you" in a parent's sidebar, with who asked and
@@ -203,6 +245,9 @@ service reads it, and so does `python3 -m app.server` run by hand.
   push notifications for the app (see `docs/setup.md`)
 - `HOME_BASE_TZ`: home time for check-ins (default `America/New_York`)
 - `HOME_BASE_SCHEDULER=off`: no check-ins go out
+- `HOME_BASE_CALENDAR=google`, `GOOGLE_CALENDAR_ID`,
+  `GOOGLE_SERVICE_ACCOUNT_FILE`: also write calendar events to Google
+  Calendar (see `docs/setup.md`)
 
 ## Adding things
 

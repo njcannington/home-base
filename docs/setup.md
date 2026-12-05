@@ -211,10 +211,80 @@ During a check-in Sidney only looks things up (the dinner vote, the
 grocery list); it can't add, remove or order anything, since nobody's
 there to ask. It offers instead, and you can reply. Without push set up,
 check-ins still happen; they just show up as new chats with no
-notification. Right now Sidney knows the grocery list and the dinner plan;
-calendar and homework come with those skills.
+notification. Sidney knows the grocery list, the dinner plan and the
+family calendar (games and events, and homework due once the homework
+skill is in).
 
-## 8. Click through a chat
+## 8. Google Calendar, for schedules (optional)
+
+Drop a schedule in the chat (the 📷 button takes a PDF or CSV too, or a
+photo of a printed one) and Sidney puts your team's games on the
+calendar after a parent taps Approve. A league schedule lists every team,
+so the first time Sidney asks which team is yours and remembers it.
+
+Without anything set up here, Sidney keeps the calendar on its own: the
+morning message and "what's on this week?" still work, but nothing shows
+in Google Calendar. To have games land in your Google Calendar, give Home
+Base a Google service account: a robot account that can change only the
+calendar you share with it. It doesn't need your Google password and
+nothing expires.
+
+### Make the service account (once, about 10 minutes)
+
+1. Go to https://console.cloud.google.com and sign in with your Google
+   account. Make a project (top bar, "Select a project", "New project"),
+   called home-base.
+2. In that project, search for "Google Calendar API" and click Enable.
+3. Go to "IAM & Admin", "Service accounts", "Create service account".
+   Name it home-base-calendar. Skip the optional steps and click Done.
+4. Click the new account, open the Keys tab, "Add key", "Create new key",
+   JSON. A .json file downloads. Keep it private: it's the account's
+   password.
+5. Copy the account's email address (it ends in
+   `iam.gserviceaccount.com`).
+
+### Share the calendar with it
+
+1. In Google Calendar on a computer, open the settings of the calendar
+   the games should go on (your own, or a family calendar you made for
+   this). Under "Share with specific people", add the service account's
+   email with "Make changes to events".
+2. Further down, under "Integrate calendar", copy the Calendar ID. For
+   your own main calendar it's your Gmail address.
+
+### Put it on the mini PC
+
+Copy the .json file to the mini PC, for example into `data/` (never
+committed), and lock it down:
+
+    chmod 600 data/home-base-calendar.json
+
+Then in `.env`:
+
+    HOME_BASE_CALENDAR=google
+    GOOGLE_CALENDAR_ID=your-calendar-id
+    GOOGLE_SERVICE_ACCOUNT_FILE=/home/nic/code/home-base/data/home-base-calendar.json
+
+Check it and restart:
+
+    .venv/bin/python -m app.gcal check       # "Connected. N event(s) in the next 30 days"
+    systemctl --user restart home-base
+
+### Try it
+
+Send a league schedule PDF with "add our games to the calendar". Sidney
+asks which team (once), lists the games, and shows Approve. After Approve
+the games are on Google Calendar as one-hour events titled like
+"Sam basketball: Owls vs Foxes (home)". Games already on the calendar
+at the same time with both teams' names in the title (one you typed in by
+hand, say) are left as they are, not added twice. Send a newer version of
+the schedule later and moved games are updated; games dropped from it are
+listed so you can say whether to take them off.
+
+Times are home time (`HOME_BASE_TZ`). Sidney only writes to the one
+calendar you shared; it never reads or changes your others.
+
+## 9. Click through a chat
 
 Try these, in order, and check each reply makes sense:
 

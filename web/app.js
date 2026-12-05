@@ -77,6 +77,16 @@ function addPhoto(src) {
   el.scrollIntoView({ block: "end" });
 }
 
+// A file sent in the chat: its name, opening it when it's saved.
+function addFile(name, id = null) {
+  const el = document.createElement(id ? "a" : "div");
+  el.className = "bubble user file";
+  el.textContent = `📄 ${name}`;
+  if (id) el.href = `/api/files/${id}`;
+  $("messages").append(el);
+  el.scrollIntoView({ block: "end" });
+}
+
 function add(className, text) {
   const el = document.createElement("div");
   el.className = className;
@@ -305,6 +315,7 @@ async function openThread(id) {
     if (item.role === "tool" && item.status === "pending") approvalCard(item.call_id, item.name, item.input, item.can_decide);
     else if (item.role === "tool") toolItem(item.name, item.status, item.input, i < lastUser);
     else if (item.image_id) addPhoto(`/api/images/${item.image_id}`);
+    else if (item.file_id) addFile(item.file_name, item.file_id);
     else if (item.role === "assistant") reply(item.text);
     else add(`bubble ${item.role}`, item.text);
   });
@@ -353,12 +364,14 @@ $("logout").onclick = async (e) => {
   showLogin();
 };
 
-// `photos`: from Photos.take(), shown and sent with the words.
-async function send(text, photos = []) {
+// `photos`: from Photos.take(), `files`: from Photos.takeFiles(), shown
+// and sent with the words.
+async function send(text, photos = [], files = []) {
   for (const photo of photos) addPhoto(photo.url);
+  for (const file of files) addFile(file.name);
   if (text) add("bubble user", text);
   const images = photos.map(({ media_type, data }) => ({ media_type, data }));
-  await run("/api/chat", { thread_id: threadId, text, images });
+  await run("/api/chat", { thread_id: threadId, text, images, files });
 }
 
 $("composer").onsubmit = async (e) => {
@@ -368,7 +381,7 @@ $("composer").onsubmit = async (e) => {
   if (Photos.loading()) { add("notice", "One moment, your photo is still being added."); return; }
   $("text").value = "";
   growBox();
-  await send(text, Photos.take());
+  await send(text, Photos.take(), Photos.takeFiles());
 };
 
 // Enter makes a new line; Ctrl+Enter (Cmd+Enter on a Mac) sends, as does

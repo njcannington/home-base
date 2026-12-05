@@ -37,7 +37,7 @@ would change anything isn't run, since nobody is there to ask.
 from datetime import datetime
 from pathlib import Path
 
-from . import guards, images, router, tools
+from . import attachments, guards, images, router, tools
 from .guards import NEEDS_APPROVAL, READ
 
 HERE = Path(__file__).parent
@@ -55,25 +55,30 @@ class NotAllowed(Exception):
 
 
 class Agent:
-    def __init__(self, store, model, base_dir=HERE, router=None, kroger=None, today=None):
+    def __init__(self, store, model, base_dir=HERE, router=None, kroger=None, today=None,
+                 calendar=None):
         """`router`: a router.Router, or None to run every turn on the
         model's default (models.toml `default`) with no routing.
-        `kroger` and `today` are for tests; normally the tools make the
-        Kroger client from .env and use the real date."""
+        `kroger`, `today` and `calendar` are for tests; normally the tools
+        make the Kroger client and the calendar app from .env and use the
+        real date."""
         self.store = store
         self.model = model
         self.router = router
         self.kroger = kroger
         self.today = today
+        self.calendar = calendar
         self.system = build_system_prompt(base_dir)
 
     # --- entry points ----------------------------------------------------------
 
-    def send(self, user, thread_id, text, photos=None):
+    def send(self, user, thread_id, text, photos=None, files=None):
         """A new message from `user`. Pass thread_id=None to start a thread.
-        `photos`: [(media_type, bytes)] from images.decode, sent with it."""
+        `photos`: [(media_type, bytes)] from images.decode, sent with it.
+        `files`: [(name, media_type, bytes, text)] from attachments.decode."""
         photos = photos or []
-        text = guards.screen_message(text, len(photos))
+        files = files or []
+        text = guards.screen_message(text, len(photos) + len(files))
         name = self.model.default_name
         if photos:
             # Only a model that reads photos can take this turn.
@@ -82,15 +87,21 @@ class Agent:
                 raise guards.Rejected("None of the models set up here can read photos. "
                                       "Add an Anthropic key to .env to send them.")
         if thread_id is None:
-            thread_id = self.store.new_thread(user["id"], text or "Photo")
+            title = text or (files[0][0] if files else "Photo")
+            thread_id = self.store.new_thread(user["id"], title)
             yield {"type": "thread", "id": thread_id}
         elif not self.store.get_thread(thread_id, user["id"]):
             raise NotAllowed("No such conversation.")
 
         if self.router:
-            pick = self.router.pick(self.store.messages(thread_id), text, photos=len(photos))
+            # A file is never an "obvious small job": naming it keeps the rules out.
+            routed = (f"[file attached: {', '.join(f[0] for f in files)}] {text}".strip()
+                      if files else text)
+            pick = self.router.pick(self.store.messages(thread_id), routed, photos=len(photos))
             name = pick.model
             logged = text if not photos else f"[{len(photos)} photo] {text}".strip()
+            if files:
+                logged = f"[file: {', '.join(f[0] for f in files)}] {logged}".strip()
             self._log_route(thread_id, user, logged, name, pick.source, pick.reason)
 
         # If calls are still waiting, the user moved on: decline them so the
@@ -107,6 +118,9 @@ class Agent:
         for media_type, data in photos:
             image_id = self.store.add_image(thread_id, user["id"], media_type, data)
             content.append({"type": "image", "image_id": image_id})
+        for name, media_type, data, file_text in files:
+            file_id = self.store.add_file(thread_id, user["id"], name, media_type, data, file_text)
+            content.append({"type": "file", "file_id": file_id, "name": name})
         if text:
             content.append({"type": "text", "text": text})
         self.store.add_message(thread_id, "user", content)
@@ -179,6 +193,7 @@ class Agent:
             reply, problem = None, None
             messages = images.for_model(self.store.messages(thread_id), self.store,
                                         self.model.catalog.sees_images(name))
+            messages = attachments.for_model(messages, self.store)
             try:
                 for kind, data in self.model.stream(
                         self.system, messages, tools.schemas(), model=name):
@@ -256,7 +271,8 @@ class Agent:
                              source, reason)
 
     def _ctx(self, user):
-        return tools.Context(store=self.store, user=user, kroger=self.kroger, today=self.today)
+        return tools.Context(store=self.store, user=user, kroger=self.kroger, today=self.today,
+                             calendar=self.calendar)
 
     def _record(self, thread_id, message_id, use, status, result=None, is_error=False):
         return self.store.add_tool_call(

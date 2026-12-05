@@ -2,8 +2,9 @@
 messages, tool calls waiting on approval, the routing log, the grocery
 list, the pantry, photos sent in chats, the family's go-to meals, Publix deals the family found,
 the weekly dinner plan and votes, a day's Kroger sales,
-the phones, iPads and watches that get Sidney's notifications, and the
-check-ins Sidney sends on a schedule.
+the phones, iPads and watches that get Sidney's notifications, the
+check-ins Sidney sends on a schedule, files sent in chats (a schedule PDF),
+the family's teams, and the family calendar.
 
 SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
 file goes through Store, so moving to Postgres later means rewriting this
@@ -184,6 +185,50 @@ CREATE TABLE IF NOT EXISTS schedules (
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at REAL NOT NULL
 );
+-- Files sent in a chat (a schedule PDF, a CSV). Messages point at them by
+-- id ({"type": "file", "file_id": 7}); the text is pulled out when it arrives.
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY,
+    thread_id INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    media_type TEXT NOT NULL,    -- application/pdf | text/csv | text/plain
+    data BLOB NOT NULL,
+    text TEXT NOT NULL,          -- what attachments.text_of read from it
+    created_at REAL NOT NULL
+);
+-- Which team each family member is on, so a league schedule can be cut
+-- down to their games. team is as the schedule writes it: "Owls (Grant)".
+CREATE TABLE IF NOT EXISTS teams (
+    id INTEGER PRIMARY KEY,
+    who TEXT NOT NULL COLLATE NOCASE,
+    team TEXT NOT NULL COLLATE NOCASE,
+    activity TEXT NOT NULL DEFAULT '',   -- basketball, soccer...
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    UNIQUE (who, team)
+);
+-- The family calendar Sidney keeps (see family_calendar.py). Each event
+-- is also written to Google Calendar when that's set up; provider_id is
+-- its id there. uid stays the same for the same game, so importing a
+-- newer schedule updates a game instead of adding it twice.
+CREATE TABLE IF NOT EXISTS calendar_events (
+    id INTEGER PRIMARY KEY,
+    uid TEXT NOT NULL UNIQUE,
+    who TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    day TEXT NOT NULL,           -- YYYY-MM-DD
+    start TEXT,                  -- HH:MM home time; none for an all-day event
+    "end" TEXT,                  -- HH:MM
+    location TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    team TEXT,                   -- the team it's a game for, if any
+    provider_id TEXT,
+    added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS calendar_events_day ON calendar_events(day);
 -- A day's Kroger sales, so every chat that day doesn't search again.
 CREATE TABLE IF NOT EXISTS kroger_sales (
     day TEXT NOT NULL,
@@ -860,6 +905,116 @@ class Store:
                        "VALUES (?, ?, ?)",
                        (day, location_id, json.dumps({"terms": terms, "items": items})))
 
+    # --- files sent in chats ---------------------------------------------------
+
+    def add_file(self, thread_id, user_id, name, media_type, data, text):
+        with self._db() as db:
+            cur = db.execute(
+                "INSERT INTO files (thread_id, user_id, name, media_type, data, text, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (thread_id, user_id, name, media_type, sqlite3.Binary(data), text, time.time()))
+            return cur.lastrowid
+
+    def get_file(self, file_id, user_id=None):
+        """{"id", "thread_id", "user_id", "name", "media_type", "data", "text"},
+        or None. With user_id, only a file in that user's own conversation."""
+        sql = ("SELECT f.id, f.thread_id, f.user_id, f.name, f.media_type, f.data, f.text "
+               "FROM files f JOIN threads t ON t.id = f.thread_id WHERE f.id = ?")
+        args = [file_id]
+        if user_id is not None:
+            sql += " AND t.user_id = ?"
+            args.append(user_id)
+        with self._db() as db:
+            row = db.execute(sql, args).fetchone()
+        if not row:
+            return None
+        found = dict(row)
+        found["data"] = bytes(found["data"])
+        return found
+
+    # --- teams --------------------------------------------------------------------
+
+    def save_team(self, who, team, activity, user_id):
+        """Returns True if it was already saved (its activity is updated)."""
+        with self._db() as db:
+            existed = db.execute("SELECT 1 FROM teams WHERE who = ? AND team = ?",
+                                 (who, team)).fetchone() is not None
+            db.execute(
+                "INSERT INTO teams (who, team, activity, added_by, created_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(who, team) DO UPDATE SET "
+                "activity = excluded.activity",
+                (who, team, activity, user_id, time.time()))
+        return existed
+
+    def list_teams(self):
+        with self._db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT who, team, activity FROM teams ORDER BY who, team")]
+
+    def remove_team(self, who, team):
+        with self._db() as db:
+            return db.execute("DELETE FROM teams WHERE who = ? AND team = ?",
+                              (who, team)).rowcount > 0
+
+    # --- the family calendar --------------------------------------------------------
+
+    def calendar_event(self, uid=None, event_id=None):
+        with self._db() as db:
+            if uid is not None:
+                row = db.execute("SELECT * FROM calendar_events WHERE uid = ?", (uid,)).fetchone()
+            else:
+                row = db.execute("SELECT * FROM calendar_events WHERE id = ?",
+                                 (event_id,)).fetchone()
+        return dict(row) if row else None
+
+    def save_calendar_event(self, event, user_id):
+        """Add an event, or update the one with the same uid. `event` has uid,
+        who, title, day, start, end, location, notes, team. Returns its id."""
+        now = time.time()
+        fields = ("uid", "who", "title", "day", "start", "end", "location", "notes", "team")
+        values = [event.get(f) for f in fields]
+        with self._db() as db:
+            db.execute(
+                'INSERT INTO calendar_events (uid, who, title, day, start, "end", location, notes, '
+                "team, added_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(uid) DO UPDATE SET who = excluded.who, title = excluded.title, "
+                'day = excluded.day, start = excluded.start, "end" = excluded."end", '
+                "location = excluded.location, notes = excluded.notes, team = excluded.team, "
+                "updated_at = excluded.updated_at",
+                (*values, user_id, now, now))
+            return db.execute("SELECT id FROM calendar_events WHERE uid = ?",
+                              (event["uid"],)).fetchone()["id"]
+
+    def set_calendar_provider_id(self, event_id, provider_id):
+        with self._db() as db:
+            db.execute("UPDATE calendar_events SET provider_id = ? WHERE id = ?",
+                       (provider_id, event_id))
+
+    def calendar_events(self, first_day, last_day, who=None, team=None):
+        """Events from first_day to last_day (YYYY-MM-DD, both included), in
+        time order. `who` keeps that person's events and the family's (no who)."""
+        sql = "SELECT * FROM calendar_events WHERE day >= ? AND day <= ?"
+        args = [first_day, last_day]
+        if who:
+            sql += " AND (who = ? COLLATE NOCASE OR who = '')"
+            args.append(who)
+        if team:
+            sql += " AND team = ? COLLATE NOCASE"
+            args.append(team)
+        sql += " ORDER BY day, start IS NOT NULL, start, title"
+        with self._db() as db:
+            return [dict(r) for r in db.execute(sql, args)]
+
+    def team_events(self, team):
+        with self._db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT * FROM calendar_events WHERE team = ? COLLATE NOCASE ORDER BY day, start",
+                (team,))]
+
+    def remove_calendar_event(self, event_id):
+        with self._db() as db:
+            return db.execute("DELETE FROM calendar_events WHERE id = ?",
+                              (event_id,)).rowcount > 0
 
 def _go_to(row):
     meal = {k: row[k] for k in ("name", "how_to", "notes", "last_chosen")}

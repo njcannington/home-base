@@ -353,7 +353,7 @@ class SkillSplitTest(unittest.TestCase):
         self.assertIn("list_pantry", groceries)
         self.assertIn("add_grocery_item", groceries)
         listed = (plan | groceries | self.tools_in("check-ins.md")
-                  | self.tools_in("web-pages.md"))
+                  | self.tools_in("web-pages.md") | self.tools_in("calendar.md"))
         self.assertEqual(set(tools.TOOLS) - listed, set(), "a tool no skill mentions")
 
 
