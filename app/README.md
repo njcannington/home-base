@@ -23,7 +23,8 @@ waits for an Approve tap. Its first skill is the grocery list.
   limits; the input screen.
 - `store.py`: SQLite: users, login sessions, threads, messages, photos sent
   in chats, tool calls waiting on approval, the grocery list, the pantry,
-  devices that get notifications, and check-ins.
+  devices that get notifications, check-ins, and each kid's PowerSchool
+  classes and assignments.
 - `images.py`: photos sent with a message: checks them (kind, size, up to
   4) and hands them to a model that reads photos (see "Photos").
 - `tools/`: one file per tool (the function plus its description and schema).
@@ -44,6 +45,12 @@ waits for an Approve tap. Its first skill is the grocery list.
   or in a Publix deal the family saved) and the
   dinner-vote text for the morning
   messages that come later; settings in `groceries.toml`.
+- `homework.py`: homework from PowerSchool's email reports. Reads the
+  summary and per-class reports (from Sidney's Gmail over IMAP,
+  read-only, or a saved `.eml`) into each kid's classes and assignments,
+  and answers what's missing, coming up, newly scored and weak. The
+  scheduler only runs its mail read on a timer; `python -m app.homework`
+  fetches, imports, shows, and adds the parent note and kid check-ins.
 - `webpage.py`: reads one public web page as plain text for the
   `fetch_web_page` tool. GET only, http and https only, never this computer
   or the home network (checked before and after connecting, and on every
@@ -75,7 +82,7 @@ an approval.
 
 Tests run offline with a stand-in model, no key needed:
 
-    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push tests.test_photos
+    python3 -m unittest tests.test_app tests.test_router tests.test_meals tests.test_go_to_meals tests.test_publix_deals tests.test_push tests.test_photos tests.test_homework
 
 The markdown renderer has its own tests (Node 18 or newer):
 
@@ -202,7 +209,10 @@ service reads it, and so does `python3 -m app.server` run by hand.
 - `APNS_KEY_FILE`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_BUNDLE_ID`: Apple
   push notifications for the app (see `docs/setup.md`)
 - `HOME_BASE_TZ`: home time for check-ins (default `America/New_York`)
-- `HOME_BASE_SCHEDULER=off`: no check-ins go out
+- `HOME_BASE_SCHEDULER=off`: no check-ins go out (and no school mail is read)
+- `HOMEWORK_MAIL_USER`, `HOMEWORK_MAIL_PASSWORD`: Sidney's Gmail and its
+  app password, for the PowerSchool reports; `HOMEWORK_SENDERS`,
+  `HOMEWORK_FETCH_MINUTES`, `HOMEWORK_MAIL_FOLDER` (see `docs/setup.md`)
 
 ## Adding things
 

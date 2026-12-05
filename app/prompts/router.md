@@ -9,7 +9,10 @@ Pick one model. They're listed cheapest first:
 
 Judge the newest message. "[1 photo attached]" means it came with a
 photo: reading a photo of a crowded shelf or a page of homework well takes
-more care than reading a label or a single item. The earlier conversation is there only to make
+more care than reading a label or a single item. Helping a kid work
+through a homework problem (tutoring) needs a model that's careful with
+math and science and guides instead of giving answers; a plain "what's
+due tomorrow" or "what's missing" is a quick lookup. The earlier conversation is there only to make
 short replies like "yes" or "do that" make sense. When you're torn between
 two models, pick the one further down the list.
 

@@ -12,6 +12,11 @@ at the time, it still goes out when it's back, as long as that's within
 two hours; later than that it waits for the next day, so nobody gets a
 "good morning" at dinner time.
 
+It also runs jobs on a timer (`every`), like reading school mail for the
+homework skill once an hour. A job is any function; the scheduler only
+calls it and keeps going if it fails. What the job does lives with its
+skill (homework.py), not here.
+
 Set them up with Sidney ("send me a brief every weekday at 7") or here:
 
     python -m app.scheduler list
@@ -39,8 +44,9 @@ GRACE = timedelta(hours=2)
 TICK_SECONDS = 30
 DEFAULT_INSTRUCTIONS = (
     "A good-morning message: say hi by name, then anything for today that your tools "
-    "show, like an open dinner vote they haven't voted in or a grocery pickup today. "
-    "If there's nothing, keep it to one friendly line.")
+    "show, like an open dinner vote they haven't voted in, a grocery pickup today, or "
+    "homework due today or tomorrow or missing. If there's nothing, keep it to one "
+    "friendly line.")
 
 
 def home_zone():
@@ -105,6 +111,27 @@ class Scheduler:
         self.notifier = notifier
         self.zone = zone or home_zone()
         self.clock = clock or (lambda: datetime.now(self.zone))
+        self.jobs = []
+
+    def every(self, minutes, name, job):
+        """Run `job()` every `minutes`, first on the next tick."""
+        self.jobs.append({"name": name, "every": timedelta(minutes=minutes), "job": job,
+                          "next": None})
+
+    def run_jobs(self, now=None):
+        """Run the timed jobs that are due. Returns their names."""
+        now = now or self.clock()
+        ran = []
+        for job in self.jobs:
+            if job["next"] is not None and now < job["next"]:
+                continue
+            job["next"] = now + job["every"]
+            try:
+                job["job"]()
+                ran.append(job["name"])
+            except Exception:
+                log.exception("%s failed", job["name"])
+        return ran
 
     def due(self, now=None):
         """Check-ins that should go out now and haven't today."""
@@ -148,6 +175,7 @@ class Scheduler:
         while True:
             try:
                 await run_in_threadpool(self.run_due)
+                await run_in_threadpool(self.run_jobs)
             except Exception:
                 log.exception("Scheduler tick failed")
             await asyncio.sleep(TICK_SECONDS)
