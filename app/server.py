@@ -15,7 +15,9 @@ it as `Authorization: Bearer <token>` on every request. Then it registers
 its push token at POST /api/devices so Sidney can notify it (push.py).
 
 The check-in scheduler (scheduler.py) runs inside this process, unless
-HOME_BASE_SCHEDULER=off.
+HOME_BASE_SCHEDULER=off. When Sidney's mailbox is set up in .env, it also
+reads new PowerSchool mail for the homework skill every
+HOMEWORK_FETCH_MINUTES (60 by default).
 """
 
 import argparse
@@ -34,7 +36,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import images
+from . import homework, images
 from .agent import Agent, NotAllowed
 from .guards import Rejected, can_decide
 from .push import Notifier, valid_token, valid_topic
@@ -65,6 +67,12 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
     agent = Agent(store, model, router=Router(model) if routing else None)
     notifier = notifier or Notifier.from_env(store)
     scheduler = Scheduler(store, agent, notifier)
+    mail = homework.MailSettings.from_env()
+    if mail and run_scheduler:
+        minutes = int(os.environ.get("HOMEWORK_FETCH_MINUTES", "").strip() or 60)
+        scheduler.every(max(5, minutes), "Reading school mail",
+                        lambda: homework.fetch_mail(store, mail, today=scheduler.clock().date(),
+                                                    zone=scheduler.zone))
 
     def session_token(request):
         """The app's bearer token, or the web page's cookie."""

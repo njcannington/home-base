@@ -54,6 +54,11 @@ ACCESS = {
     "list_check_ins": READ,
     "set_check_in": SAFE,
     "remove_check_in": SAFE,
+    # Homework, read from PowerSchool's email reports. A kid sees only
+    # their own; the tone is a note at home that only a parent changes.
+    "homework_status": READ,
+    "homework_scores": READ,
+    "set_homework_tone": SAFE,
 }
 
 MAX_STEPS = 10           # model calls per turn, so a confused model can't loop forever

@@ -2,8 +2,9 @@
 messages, tool calls waiting on approval, the routing log, the grocery
 list, the pantry, photos sent in chats, the family's go-to meals, Publix deals the family found,
 the weekly dinner plan and votes, a day's Kroger sales,
-the phones, iPads and watches that get Sidney's notifications, and the
-check-ins Sidney sends on a schedule.
+the phones, iPads and watches that get Sidney's notifications, the
+check-ins Sidney sends on a schedule, and each kid's PowerSchool courses
+and assignments (homework.py).
 
 SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
 file goes through Store, so moving to Postgres later means rewriting this
@@ -190,6 +191,55 @@ CREATE TABLE IF NOT EXISTS kroger_sales (
     location_id TEXT NOT NULL,
     items TEXT NOT NULL,         -- JSON {"terms": searched, "items": as kroger.sales returns}
     PRIMARY KEY (day, location_id)
+);
+-- Homework, read from PowerSchool's email reports (homework.py). `student`
+-- is the name as PowerSchool writes it ("Sam T."); a kid's Home Base
+-- account is matched by first name.
+CREATE TABLE IF NOT EXISTS hw_mail (
+    message_id TEXT PRIMARY KEY, -- the mail's Message-ID, so each mail is read once
+    found TEXT NOT NULL,         -- what was read from it, for the log
+    read_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hw_courses (
+    student TEXT NOT NULL COLLATE NOCASE,
+    course TEXT NOT NULL COLLATE NOCASE,
+    period TEXT,
+    teacher TEXT,
+    grade TEXT,                  -- the current overall grade: "A", "B+", "" when none
+    previous_grade TEXT,         -- what it was before it last changed
+    grade_changed_on TEXT,       -- YYYY-MM-DD the report showed the change
+    absences INTEGER,
+    tardies INTEGER,
+    summary_as_of TEXT,          -- YYYY-MM-DD of the summary report it came from
+    detail_as_of TEXT,           -- YYYY-MM-DD of the latest per-class report
+    PRIMARY KEY (student, course)
+);
+-- One row per assignment in a per-class report. The latest report for a
+-- class replaces its list. status: scored | not_collected | collected |
+-- no_score | other
+CREATE TABLE IF NOT EXISTS hw_assignments (
+    student TEXT NOT NULL COLLATE NOCASE,
+    course TEXT NOT NULL COLLATE NOCASE,
+    due_on TEXT NOT NULL,        -- YYYY-MM-DD, the date the teacher gave it
+    title TEXT NOT NULL,
+    status TEXT NOT NULL,
+    raw_status TEXT NOT NULL,    -- as the report wrote it
+    grade TEXT,                  -- letter grade when scored
+    score REAL,
+    possible REAL,
+    percent REAL,
+    counts INTEGER NOT NULL DEFAULT 1,   -- 0: marked * (not in the final grade) or ^ (exempt)
+    first_seen TEXT NOT NULL,    -- YYYY-MM-DD of the first report it was in
+    status_since TEXT NOT NULL,  -- YYYY-MM-DD the status last changed
+    scored_on TEXT,              -- YYYY-MM-DD of the first report with a score
+    PRIMARY KEY (student, course, due_on, title)
+);
+-- How Sidney talks to each kid about homework, set by a parent.
+CREATE TABLE IF NOT EXISTS hw_tones (
+    name TEXT PRIMARY KEY COLLATE NOCASE,  -- the kid's first name
+    tone TEXT NOT NULL,
+    set_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    updated_at REAL NOT NULL
 );
 """
 
@@ -859,6 +909,124 @@ class Store:
             db.execute("INSERT OR REPLACE INTO kroger_sales (day, location_id, items) "
                        "VALUES (?, ?, ?)",
                        (day, location_id, json.dumps({"terms": terms, "items": items})))
+
+    # --- homework (PowerSchool reports) ---------------------------------------------
+
+    def homework_mail_seen(self, message_id):
+        with self._db() as db:
+            return db.execute("SELECT 1 FROM hw_mail WHERE message_id = ?",
+                              (message_id,)).fetchone() is not None
+
+    def mark_homework_mail(self, message_id, found):
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO hw_mail (message_id, found, read_at) "
+                       "VALUES (?, ?, ?)", (message_id, found, time.time()))
+
+    def save_course_summary(self, student, as_of, rows):
+        """Courses from a summary report: grade, period, teacher, absences,
+        tardies. A report older than the one already saved changes nothing.
+        Returns how many courses were saved."""
+        saved = 0
+        with self._db() as db:
+            for row in rows:
+                old = db.execute("SELECT * FROM hw_courses WHERE student = ? AND course = ?",
+                                 (student, row["course"])).fetchone()
+                if old and old["summary_as_of"] and old["summary_as_of"] > as_of:
+                    continue
+                self._save_course_grade(db, student, row["course"], row["grade"], as_of, old)
+                db.execute(
+                    "UPDATE hw_courses SET period = ?, teacher = ?, absences = ?, tardies = ?, "
+                    "summary_as_of = ? WHERE student = ? AND course = ?",
+                    (row["period"], row["teacher"], row["absences"], row["tardies"], as_of,
+                     student, row["course"]))
+                saved += 1
+        return saved
+
+    def save_course_detail(self, student, course, as_of, grade, assignments, period=None,
+                           teacher=None):
+        """One class's full assignment list from a per-class report. It
+        replaces the class's list: assignments no longer in it are dropped.
+        Keeps when each was first seen, when its status changed and when it
+        first had a score. Returns False if a newer report was already saved."""
+        with self._db() as db:
+            old_course = db.execute("SELECT * FROM hw_courses WHERE student = ? AND course = ?",
+                                    (student, course)).fetchone()
+            if old_course and old_course["detail_as_of"] and old_course["detail_as_of"] > as_of:
+                return False
+            self._save_course_grade(db, student, course, grade, as_of, old_course)
+            db.execute("UPDATE hw_courses SET detail_as_of = ?, "
+                       "period = COALESCE(period, ?), teacher = COALESCE(teacher, ?) "
+                       "WHERE student = ? AND course = ?",
+                       (as_of, period, teacher, student, course))
+            old = {(r["due_on"], r["title"]): r for r in db.execute(
+                "SELECT * FROM hw_assignments WHERE student = ? AND course = ?",
+                (student, course))}
+            db.execute("DELETE FROM hw_assignments WHERE student = ? AND course = ?",
+                       (student, course))
+            for a in assignments:
+                before = old.get((a["due_on"], a["title"]))
+                first_seen = before["first_seen"] if before else as_of
+                if before and before["status"] == a["status"] and before["raw_status"] == a["raw_status"]:
+                    status_since = before["status_since"]
+                else:
+                    status_since = as_of
+                scored_on = None
+                if a["status"] == "scored":
+                    scored_on = (before["scored_on"] if before and before["scored_on"]
+                                 else as_of)
+                db.execute(
+                    "INSERT OR REPLACE INTO hw_assignments (student, course, due_on, title, "
+                    "status, raw_status, grade, score, possible, percent, counts, first_seen, "
+                    "status_since, scored_on) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (student, course, a["due_on"], a["title"], a["status"], a["raw_status"],
+                     a.get("grade"), a.get("score"), a.get("possible"), a.get("percent"),
+                     int(a.get("counts", True)), first_seen, status_since, scored_on))
+        return True
+
+    @staticmethod
+    def _save_course_grade(db, student, course, grade, as_of, old):
+        if old is None:
+            db.execute("INSERT INTO hw_courses (student, course, grade) VALUES (?, ?, ?)",
+                       (student, course, grade))
+        elif grade is not None and (old["grade"] or "") != grade:
+            db.execute("UPDATE hw_courses SET grade = ?, previous_grade = ?, "
+                       "grade_changed_on = ? WHERE student = ? AND course = ?",
+                       (grade, old["grade"] if old["grade"] else None,
+                        as_of if old["grade"] else None, student, course))
+
+    def homework_students(self):
+        """Every student name PowerSchool reports have been read for."""
+        with self._db() as db:
+            return [r["student"] for r in db.execute(
+                "SELECT DISTINCT student FROM hw_courses ORDER BY student")]
+
+    def homework_courses(self, student):
+        with self._db() as db:
+            return [dict(r) for r in db.execute(
+                "SELECT * FROM hw_courses WHERE student = ? ORDER BY period, course",
+                (student,))]
+
+    def homework_assignments(self, student, course=None):
+        """A student's assignments, by date then class."""
+        sql, args = "SELECT * FROM hw_assignments WHERE student = ?", [student]
+        if course:
+            sql += " AND course = ?"
+            args.append(course)
+        with self._db() as db:
+            rows = db.execute(sql + " ORDER BY due_on, course, title", args)
+            return [{**dict(r), "counts": bool(r["counts"])} for r in rows]
+
+    def set_homework_tone(self, name, tone, user_id):
+        with self._db() as db:
+            db.execute("INSERT INTO hw_tones (name, tone, set_by, updated_at) VALUES (?, ?, ?, ?) "
+                       "ON CONFLICT(name) DO UPDATE SET tone = excluded.tone, "
+                       "set_by = excluded.set_by, updated_at = excluded.updated_at",
+                       (name, tone, user_id, time.time()))
+
+    def homework_tone(self, name):
+        with self._db() as db:
+            row = db.execute("SELECT tone FROM hw_tones WHERE name = ?", (name,)).fetchone()
+        return row["tone"] if row else None
 
 
 def _go_to(row):

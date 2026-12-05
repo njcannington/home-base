@@ -211,10 +211,76 @@ During a check-in Sidney only looks things up (the dinner vote, the
 grocery list); it can't add, remove or order anything, since nobody's
 there to ask. It offers instead, and you can reply. Without push set up,
 check-ins still happen; they just show up as new chats with no
-notification. Right now Sidney knows the grocery list and the dinner plan;
-calendar and homework come with those skills.
+notification. Sidney knows the grocery list, the dinner plan and, once
+section 8 is set up, homework; the calendar comes with its skill.
 
-## 8. Click through a chat
+## 8. Homework, from PowerSchool's emails (optional)
+
+PowerSchool emails a summary report and a report per class. Sidney gets
+those in its own Gmail, and the mini PC reads that mailbox every hour,
+read-only (nothing is marked read, moved or deleted). Only mail from the
+school's PowerSchool address (`HOMEWORK_SENDERS`) is read, and only the
+report lines in it.
+
+### Make Sidney's Gmail (once)
+
+1. Make a new Gmail account for Sidney (a new account, not an alias of
+   yours).
+2. Turn on 2-Step Verification for it (Google Account > Security), then
+   make an app password at myaccount.google.com/apppasswords, named
+   "Home Base". Google shows 16 letters once; copy them.
+3. In PowerSchool's parent portal (Email Notifications), add Sidney's
+   Gmail under "Additional Email Addresses", with the summary and the
+   detailed assignment reports, daily, for all students. Or keep them
+   coming to your Gmail and add a filter there that forwards mail from
+   the school's PowerSchool address to Sidney's Gmail (Gmail asks
+   Sidney's inbox to confirm the forwarding first).
+
+### Put it on the mini PC
+
+In `.env`:
+
+    HOMEWORK_MAIL_USER=sidney.example@gmail.com
+    HOMEWORK_MAIL_PASSWORD=abcdefghijklmnop
+    HOMEWORK_SENDERS=powerschool@yourdistrict.k12.ga.us
+
+`HOMEWORK_SENDERS` is the address on the From line of a PowerSchool
+report (several can be comma-separated). It lives only in `.env`, so the
+school isn't named in the code.
+
+Then:
+
+    systemctl --user restart home-base
+    .venv/bin/python -m app.homework fetch       # read school mail now
+    .venv/bin/python -m app.homework show        # what Sidney sees, per kid
+
+`fetch` lists each school mail it found. Nothing found usually means
+`HOMEWORK_SENDERS` doesn't match the From line exactly. Before the mailbox is set up, you can try it with a
+report saved from your own Gmail (Download message, an `.eml` file) or
+pasted into a `.txt` file:
+
+    .venv/bin/python -m app.homework import report.eml
+
+A kid's Home Base account is matched to PowerSchool by first name ("Nolan"
+sees "Nolan C." in the reports). Kids see only their own homework; parents see everyone's.
+
+### Check-ins and tone
+
+    .venv/bin/python -m app.homework add-note Nic            # 8 PM, sun-thu
+    .venv/bin/python -m app.homework add-nudge Nolan 4pm mon-thu
+    .venv/bin/python -m app.homework tone Nolan "short and upbeat, sports examples"
+
+The parent note gives each kid's new scores, anything missing and what's
+due in the next two days. The kid's check-in says what's due tomorrow and
+offers help. A parent can also set a kid's tone by telling Sidney ("keep
+it short with Nolan"). In a chat, a kid can send a photo of a worksheet and
+Sidney works through it with them, with hints and questions, never the
+answers.
+
+What Sidney can't see: assignments a teacher keeps only in Google
+Classroom or sends by email, and anything newer than the last report.
+
+## 9. Click through a chat
 
 Try these, in order, and check each reply makes sense:
 
@@ -240,6 +306,9 @@ Then see which model answered each one:
 
 8. "send me a check-in every day at 7 with what's for dinner", then
    `.venv/bin/python -m app.scheduler list` and `run` its number.
+9. With homework set up: "what's missing for Nolan?" as a parent, then
+   sign in as Nolan, send a worksheet photo and say "help me with this".
+   Sidney should ask questions and give hints, not answers.
 
 ## Day to day
 
