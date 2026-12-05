@@ -1,5 +1,7 @@
-// Photos for the chat page: pick or take photos, shrink them, show them.
-// On a phone the photo button offers the camera or the photo library.
+// Photos and files for the chat page: pick or take photos, shrink them,
+// show them. On a phone the button offers the camera, the photo library or
+// Files, so a schedule PDF or CSV can come along too. Files are sent as
+// they are (the server reads their text); photos are shrunk first.
 //
 // Each photo is redrawn as a JPEG about 1600 px on its long side before it's
 // sent: smaller to send and store, and as much as the model looks at anyway.
@@ -10,6 +12,10 @@ const Photos = (() => {
   const MAX = 4;            // per message; the server says the same
   let pending = [];         // [{ media_type, data (base64), url (for showing) }]
   let loading = 0;          // photos still being shrunk, shown as blank tiles
+  let files = [];           // [{ name, media_type, data (base64) }]
+  const MAX_FILES = 2;      // per message; the server says the same
+  const FILE_BYTES = 10 * 1024 * 1024;
+  const FILE_TYPES = { pdf: "application/pdf", csv: "text/csv", txt: "text/plain" };
 
   const tray = () => document.getElementById("photo-tray");
 
@@ -60,13 +66,42 @@ const Photos = (() => {
     }
   }
 
+  // A file the server reads (PDF, CSV, text), or null for a photo.
+  function fileType(file) {
+    const ending = (file.name.split(".").pop() || "").toLowerCase();
+    if (Object.values(FILE_TYPES).includes(file.type)) return file.type;
+    return FILE_TYPES[ending] || null;
+  }
+
+  async function addFile(file, media_type) {
+    if (files.length >= MAX_FILES) throw new Error(`Send up to ${MAX_FILES} files at a time.`);
+    if (file.size > FILE_BYTES) throw new Error(`${file.name} is too big. Keep it under 10 MB.`);
+    const url = await readAsDataURL(file);
+    files.push({ name: file.name, media_type, data: url.slice(url.indexOf(",") + 1) });
+  }
+
+  function fileChip(name, i) {
+    const chip = document.createElement("div");
+    chip.className = "photo-chip file";
+    const label = document.createElement("span");
+    label.textContent = `📄 ${name}`;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Remove ${name}`);
+    remove.onclick = () => { files.splice(i, 1); drawTray(); };
+    chip.append(label, remove);
+    return chip;
+  }
+
   function drawTray() {
     const count = document.getElementById("photo-count");
+    const total = pending.length + files.length;
     if (count) {
-      count.hidden = pending.length === 0;
-      count.textContent = pending.length;
+      count.hidden = total === 0;
+      count.textContent = total;
     }
-    tray().hidden = pending.length + loading === 0;
+    tray().hidden = total + loading === 0;
     const tiles = pending.map((photo, i) => {
       const chip = document.createElement("div");
       chip.className = "photo-chip";
@@ -87,16 +122,24 @@ const Photos = (() => {
       tile.setAttribute("aria-label", "Adding photo");
       tiles.push(tile);
     }
+    tiles.push(...files.map((file, i) => fileChip(file.name, i)));
     tray().replaceChildren(...tiles);
   }
 
-  async function add(files, onError) {
-    const room = MAX - pending.length;
-    if (files.length > room) onError(`Send up to ${MAX} photos at a time.`);
-    files = files.slice(0, Math.max(room, 0));
-    loading = files.length;
+  async function add(picked, onError) {
+    const photos = [];
+    for (const file of picked) {
+      const media_type = fileType(file);
+      if (!media_type) { photos.push(file); continue; }
+      try { await addFile(file, media_type); } catch (err) { onError(err.message); }
+    }
     drawTray();
-    for (const file of files) {
+    const room = MAX - pending.length;
+    if (photos.length > room) onError(`Send up to ${MAX} photos at a time.`);
+    const batch = photos.slice(0, Math.max(room, 0));
+    loading = batch.length;
+    drawTray();
+    for (const file of batch) {
       try { pending.push(await shrink(file)); } catch (err) { onError(err.message); }
       loading--;
       drawTray();
@@ -131,7 +174,7 @@ const Photos = (() => {
         }
       });
     },
-    count: () => pending.length,
+    count: () => pending.length + files.length,
     loading: () => loading > 0,
     // The photos to send, and empty the tray.
     take() {
@@ -140,7 +183,14 @@ const Photos = (() => {
       drawTray();
       return taken;
     },
-    clear() { pending = []; drawTray(); },
+    // The files to send (sent as they are), and empty them from the tray.
+    takeFiles() {
+      const taken = files;
+      files = [];
+      drawTray();
+      return taken;
+    },
+    clear() { pending = []; files = []; drawTray(); },
     bubble,
   };
 })();

@@ -50,6 +50,17 @@ ACCESS = {
     "list_publix_deals": READ,
     "save_publix_deal": SAFE,
     "remove_publix_deal": SAFE,
+    # Calendar (family_calendar.py). Reading a schedule file and saving
+    # which team someone is on stay at home. Adding or taking events off
+    # writes to the family's Google Calendar, which everyone sees, so a
+    # parent approves it (a kid's request waits for a parent).
+    "read_schedule_file": READ,
+    "list_calendar": READ,
+    "list_teams": READ,
+    "save_team": SAFE,
+    "remove_team": SAFE,
+    "add_calendar_events": NEEDS_APPROVAL,
+    "remove_calendar_event": NEEDS_APPROVAL,
     # Check-ins: only the person's own, and easy to undo.
     "list_check_ins": READ,
     "set_check_in": SAFE,
@@ -79,7 +90,7 @@ def access_for(tool_name):
 
 def screen_message(text, photos=0):
     """Return the cleaned message, or raise Rejected. A message with a photo
-    may have no words."""
+    or a file (`photos` counts both) may have no words."""
     text = (text or "").strip()
     if not text and not photos:
         raise Rejected("Type a message first.")

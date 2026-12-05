@@ -39,7 +39,8 @@ GRACE = timedelta(hours=2)
 TICK_SECONDS = 30
 DEFAULT_INSTRUCTIONS = (
     "A good-morning message: say hi by name, then anything for today that your tools "
-    "show, like an open dinner vote they haven't voted in or a grocery pickup today. "
+    "show, like a game or practice on the calendar, homework due, an open dinner vote "
+    "they haven't voted in or a grocery pickup today. "
     "If there's nothing, keep it to one friendly line.")
 
 

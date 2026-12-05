@@ -14,3 +14,5 @@ ios/HomeBaseWatch/HomeBaseWatch.entitlements
 xcuserdata/
 DerivedData/
 *.p8
+# Real schedules for tests.test_calendar, kept off GitHub
+tests/samples/

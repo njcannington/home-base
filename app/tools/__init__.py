@@ -8,8 +8,9 @@ Each tool file defines:
     run(ctx, **args) -> str
 
 `ctx` carries the store and the signed-in user, so a tool acts as that user,
-plus the Kroger client and today's date (both None normally: tools make the
-client from .env and use the real date; tests pass their own).
+plus the Kroger client, the calendar app and today's date (all None
+normally: tools make the clients from .env and use the real date; tests
+pass their own).
 To add a tool, add a file here and tag it in guards.py. Files starting with
 "_" are helpers, not tools.
 """
@@ -26,6 +27,7 @@ class Context:
     user: dict     # {"id": ..., "name": ..., "role": ...}
     kroger: object = None   # app.kroger.Kroger
     today: object = None    # datetime.date
+    calendar: object = None  # app.gcal.GoogleCalendar or a stand-in; None: from .env
 
 
 def _discover():

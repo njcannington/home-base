@@ -8,6 +8,9 @@ server-sent events (one JSON object per `data:` line); see agent.py for
 the event shapes. A chat message can carry photos:
 `"images": [{"media_type": "image/jpeg", "data": "<base64>"}]` (images.py),
 and GET /api/images/{id} gives one back to the person whose chat it's in.
+It can carry files too (a schedule PDF or CSV):
+`"files": [{"name": "Schedule.pdf", "media_type": "application/pdf", "data": "<base64>"}]`
+(attachments.py), and GET /api/files/{id} gives one back the same way.
 
 The web page signs in with a cookie. The phone, iPad and watch app sends
 `"client": "app"` when it signs in, gets the session token back, and sends
@@ -34,7 +37,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import images
+from . import attachments, images
 from .agent import Agent, NotAllowed
 from .guards import Rejected, can_decide
 from .push import Notifier, valid_token, valid_topic
@@ -165,7 +168,11 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
             photos = images.decode(body.get("images"))
         except images.BadImage as err:
             return JSONResponse({"error": str(err)}, status_code=400)
-        events = agent.send(user, thread_id, str(body.get("text", "")), photos)
+        try:
+            files = await run_in_threadpool(attachments.decode, body.get("files"))
+        except attachments.BadFile as err:
+            return JSONResponse({"error": str(err)}, status_code=400)
+        events = agent.send(user, thread_id, str(body.get("text", "")), photos, files)
         return await stream(tell_parents(events, user))
 
     @signed_in
@@ -178,6 +185,19 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         return Response(found["data"], media_type=found["media_type"],
                         headers={"Cache-Control": "private, max-age=86400",
                                  "X-Content-Type-Options": "nosniff"})
+
+    @signed_in
+    async def file(request, user):
+        """A file from one of the user's own conversations, as a download."""
+        found = await run_in_threadpool(store.get_file, request.path_params["file_id"],
+                                        user["id"])
+        if not found:
+            return JSONResponse({"error": "No such file."}, status_code=404)
+        name = found["name"].replace('"', "'").encode("ascii", "replace").decode()
+        return Response(found["data"], media_type=found["media_type"],
+                        headers={"Cache-Control": "private, max-age=86400",
+                                 "X-Content-Type-Options": "nosniff",
+                                 "Content-Disposition": f'attachment; filename="{name}"'})
 
     def tell_parents(events, user):
         """Pass events through; when a kid's request stops for a yes, notify
@@ -252,6 +272,7 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
         Route("/api/threads/{thread_id:int}", thread),
         Route("/api/chat", chat, methods=["POST"]),
         Route("/api/images/{image_id:int}", image),
+        Route("/api/files/{file_id:int}", file),
         Route("/api/approvals", waiting),
         Route("/api/approvals/{call_id:int}", approval, methods=["POST"]),
         Route("/api/devices", add_device, methods=["POST"]),
@@ -335,6 +356,9 @@ def thread_view(store, thread_id, user):
                 items.append({"role": message["role"], "text": block["text"]})
             elif block.get("type") == "image" and "image_id" in block:
                 items.append({"role": message["role"], "image_id": block["image_id"]})
+            elif block.get("type") == "file" and "file_id" in block:
+                items.append({"role": message["role"], "file_id": block["file_id"],
+                              "file_name": block.get("name") or "file"})
             elif block.get("type") == "tool_use" and block["id"] in calls:
                 call = calls[block["id"]]
                 items.append({"role": "tool", "call_id": call["id"], "name": call["name"],
