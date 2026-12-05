@@ -44,7 +44,7 @@ async function streamPost(path, body, onEvent) {
 
 // The agent writes markdown; markdown.js draws it without ever using
 // innerHTML, so HTML in a reply shows as text instead of running.
-// Each reply sits under Sidney's face and name; returns the bubble itself.
+// Each reply sits under SidneyBot's face and name; returns the bubble itself.
 function reply(text) {
   const row = document.createElement("div");
   row.className = "from-sidney";
@@ -55,7 +55,7 @@ function reply(text) {
   const body = document.createElement("div");
   const name = document.createElement("div");
   name.className = "name";
-  name.textContent = "Sidney";
+  name.textContent = "SidneyBot";
   const el = document.createElement("div");
   el.className = "bubble assistant markdown";
   body.append(name, el);
@@ -113,7 +113,7 @@ function toolItem(name, status, input, answered) {
   return toolLine(name, status);
 }
 
-// Sidney's pick-from-a-list question: checkboxes when several picks are
+// SidneyBot's pick-from-a-list question: checkboxes when several picks are
 // allowed, round buttons when it's one. Submitting sends the picks as the
 // person's next message ("My picks: 1. Tacos, 3. Chili"), so typing
 // numbers still works too.

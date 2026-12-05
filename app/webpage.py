@@ -8,7 +8,7 @@ Read-only and kept small on purpose:
 - Only public addresses. The host is looked up first and refused if any
   address it gives is on this computer or the home network (localhost,
   192.168.x.x, 10.x.x.x, Tailscale's 100.x addresses and the like), so a
-  page can't point Sidney at the router or the app itself. After connecting,
+  page can't point SidneyBot at the router or the app itself. After connecting,
   the address actually reached is checked again.
 - Redirects are followed by hand (up to 5), each one checked the same way.
 - At most 2 MB is read and the whole fetch gives up after 15 seconds.

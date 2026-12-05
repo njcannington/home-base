@@ -81,7 +81,7 @@ struct WatchThreadsView: View {
                     Task { await app.signOut() }
                 }
             }
-            .navigationTitle("Sidney")
+            .navigationTitle("SidneyBot")
             // 0 means a new chat; any other number is a saved one.
             .navigationDestination(for: Int.self) { threadID in
                 WatchChatView(threadID: threadID == 0 ? nil : threadID)
@@ -147,7 +147,7 @@ struct WatchChatView: View {
                 withAnimation { scroller.scrollTo("reply", anchor: .bottom) }
             }
         }
-        .navigationTitle(chat.threadID == nil ? "New chat" : "Sidney")
+        .navigationTitle(chat.threadID == nil ? "New chat" : "SidneyBot")
         .task { await chat.load(using: app) }
     }
 }

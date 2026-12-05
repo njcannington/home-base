@@ -15,9 +15,9 @@ maybe much later), `decide` runs exactly that saved call, adds the results
 and picks the turn back up. Nothing is held in memory between requests;
 the thread in the store is the whole state.
 
-A check-in (`check_in`) is a turn nobody typed: the scheduler asks Sidney
+A check-in (`check_in`) is a turn nobody typed: the scheduler asks SidneyBot
 to write someone a message, like a morning brief. Its instructions are
-saved hidden, so the thread opens with Sidney's message and the person can
+saved hidden, so the thread opens with SidneyBot's message and the person can
 reply to it like any chat. Check-ins only look things up: a tool that
 would change anything isn't run, since nobody is there to ask.
 
@@ -147,7 +147,7 @@ class Agent:
                               photos=_turn_has_photo(self.store.messages(call["thread_id"])))
 
     def check_in(self, user, title, instructions, now=None):
-        """Have Sidney write `user` a message first, in a new thread.
+        """Have SidneyBot write `user` a message first, in a new thread.
         Returns (thread_id, the message text)."""
         now = now or datetime.now()
         thread_id = self.store.new_thread(user["id"], title)

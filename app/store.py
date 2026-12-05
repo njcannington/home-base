@@ -2,8 +2,8 @@
 messages, tool calls waiting on approval, the routing log, the grocery
 list, the pantry, photos sent in chats, the family's go-to meals, Publix deals the family found,
 the weekly dinner plan and votes, a day's Kroger sales,
-the phones, iPads and watches that get Sidney's notifications, and the
-check-ins Sidney sends on a schedule.
+the phones, iPads and watches that get SidneyBot's notifications, and the
+check-ins SidneyBot sends on a schedule.
 
 SQLite for now: one file (data/home-base.db, or HOME_BASE_DB). Every other
 file goes through Store, so moving to Postgres later means rewriting this
@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS meal_votes (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     PRIMARY KEY (option_id, user_id)
 );
--- Phones, iPads and watches signed in to the app, so Sidney can send them
+-- Phones, iPads and watches signed in to the app, so SidneyBot can send them
 -- notifications. Tied to the sign-in: signing out (or the sign-in running
 -- out) stops that device's notifications.
 CREATE TABLE IF NOT EXISTS devices (
@@ -171,14 +171,14 @@ CREATE TABLE IF NOT EXISTS devices (
     sandbox INTEGER NOT NULL,    -- 1: built from Xcode, so Apple's test push server
     updated_at REAL NOT NULL
 );
--- Messages Sidney sends someone first, on a schedule (see scheduler.py).
+-- Messages SidneyBot sends someone first, on a schedule (see scheduler.py).
 CREATE TABLE IF NOT EXISTS schedules (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,          -- what it's called: "Morning brief"
     at TEXT NOT NULL,            -- HH:MM, home time (HOME_BASE_TZ)
     days TEXT NOT NULL,          -- mon,tue,wed,thu,fri
-    prompt TEXT NOT NULL,        -- what Sidney is asked to write
+    prompt TEXT NOT NULL,        -- what SidneyBot is asked to write
     enabled INTEGER NOT NULL DEFAULT 1,
     last_run_on TEXT,            -- YYYY-MM-DD it last went out, so it's once a day
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,

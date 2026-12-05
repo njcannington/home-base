@@ -12,7 +12,7 @@ and GET /api/images/{id} gives one back to the person whose chat it's in.
 The web page signs in with a cookie. The phone, iPad and watch app sends
 `"client": "app"` when it signs in, gets the session token back, and sends
 it as `Authorization: Bearer <token>` on every request. Then it registers
-its push token at POST /api/devices so Sidney can notify it (push.py).
+its push token at POST /api/devices so SidneyBot can notify it (push.py).
 
 The check-in scheduler (scheduler.py) runs inside this process, unless
 HOME_BASE_SCHEDULER=off.
@@ -201,7 +201,7 @@ def create_app(store=None, model=None, routing=None, notifier=None, run_schedule
 
     def tell_owner(events, user, call_id):
         """When a parent decides a kid's request, notify the kid with
-        Sidney's answer once the turn is done."""
+        SidneyBot's answer once the turn is done."""
         call = store.get_tool_call(call_id)
         thread = call and store.get_thread(call["thread_id"])
         for event in events:

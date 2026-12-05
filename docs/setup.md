@@ -123,7 +123,7 @@ split the week three ways.
 
 ## 6. Apple push notifications, for the app (optional)
 
-This is what lets Sidney message each of you first: a morning brief, a
+This is what lets SidneyBot message each of you first: a morning brief, a
 homework nudge, a parent's "Hudson asked to clear the list" with Approve
 and Decline on the notification. It needs the Home Base app on your
 phones, iPads and watch (`ios/README.md`, which comes with the app). Skip it and the web chat works
@@ -171,7 +171,7 @@ and fill in (add the lines if your `.env` is older than this step):
 Once someone has signed in on the app and allowed notifications, they're
 listed with their devices, and you can try it:
 
-    .venv/bin/python -m app.push test Nic "Hi from Sidney"
+    .venv/bin/python -m app.push test Nic "Hi from SidneyBot"
 
 ### The app has to reach the server over https
 
@@ -187,11 +187,11 @@ Apple Watch can't run Tailscale: the watch gets notifications anywhere,
 but to open a chat from the watch it needs the server reachable without
 Tailscale. More on that in `ios/README.md`.
 
-## 7. Check-ins (Sidney messages you first)
+## 7. Check-ins (SidneyBot messages you first)
 
-Each person can have check-ins: a message Sidney writes at a set time on
+Each person can have check-ins: a message SidneyBot writes at a set time on
 set days, sent as a notification that opens a new chat. Anyone can set
-their own by asking Sidney ("send me a morning brief every weekday at 7",
+their own by asking SidneyBot ("send me a morning brief every weekday at 7",
 "what check-ins do I have?", "stop the homework one"). For someone else,
 use the mini PC:
 
@@ -207,11 +207,11 @@ time (`HOME_BASE_TZ`, Eastern by default). If the mini PC was off at 7:00,
 a 7:00 check-in still goes out when it's back up, until 9:00; after that it
 waits for the next day.
 
-During a check-in Sidney only looks things up (the dinner vote, the
+During a check-in SidneyBot only looks things up (the dinner vote, the
 grocery list); it can't add, remove or order anything, since nobody's
 there to ask. It offers instead, and you can reply. Without push set up,
 check-ins still happen; they just show up as new chats with no
-notification. Right now Sidney knows the grocery list and the dinner plan;
+notification. Right now SidneyBot knows the grocery list and the dinner plan;
 calendar and homework come with those skills.
 
 ## 8. Click through a chat

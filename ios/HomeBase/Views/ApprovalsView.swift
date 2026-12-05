@@ -72,7 +72,7 @@ struct ApprovalsView: View {
             deciding = item.callId
             do {
                 // Read the whole reply so the turn finishes; the kid gets
-                // a notification with Sidney's answer.
+                // a notification with SidneyBot's answer.
                 for try await _ in client.decide(callID: item.callId, approve: approve) {}
             } catch {
                 errorText = app.handle(error)

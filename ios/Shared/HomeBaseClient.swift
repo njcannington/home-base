@@ -61,7 +61,7 @@ struct HomeBaseClient: Sendable {
         try await send("GET", "/api/approvals")
     }
 
-    /// Send a message and get Sidney's reply as it's written.
+    /// Send a message and get SidneyBot's reply as it's written.
     /// Pass threadID nil to start a new conversation. `photos` are JPEG
     /// data; they go as base64 text inside the JSON.
     func chat(threadID: Int?, text: String, photos: [Data] = [])
@@ -141,7 +141,7 @@ struct HomeBaseClient: Sendable {
 
     /// Streamed replies come as server-sent events: lines that start with
     /// `data: ` followed by one JSON event. `URLSession.bytes` hands us the
-    /// response a line at a time while it's still arriving, so Sidney's
+    /// response a line at a time while it's still arriving, so SidneyBot's
     /// reply can appear word by word.
     private func stream<Body: Encodable>(_ path: String, body: Body)
         -> AsyncThrowingStream<ChatEvent, Error>
